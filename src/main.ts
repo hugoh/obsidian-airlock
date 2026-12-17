@@ -68,6 +68,8 @@ export default class AirlockPlugin extends Plugin {
   settings!: Settings;
   private loaded = false;
   pending: PendingUpdate[] = [];
+  /** Goes up whenever results change, so views that cache their own data know to reload. */
+  resultsVersion = 0;
   errors: string[] = [];
   private checked = 0;
   checkConcurrency = 4;
@@ -610,6 +612,7 @@ export default class AirlockPlugin extends Plugin {
   }
 
   changed() {
+    this.resultsVersion++;
     this.app.saveLocalStorage("airlock-pending", this.pending);
     this.renderBadges();
     this.refreshViews();

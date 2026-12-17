@@ -379,3 +379,18 @@ describe("the recommendation to add a token", () => {
     expect(warning(200, "t")).toBeNull();
   });
 });
+
+describe("results version", () => {
+  test("goes up whenever results change, so views know to reload", () => {
+    const { plugin } = make();
+    Object.assign(plugin, {
+      app: {
+        saveLocalStorage: () => {},
+        workspace: { getLeavesOfType: () => [] },
+      },
+    });
+    const before = plugin.resultsVersion;
+    plugin.changed();
+    expect(plugin.resultsVersion).toBe(before + 1);
+  });
+});

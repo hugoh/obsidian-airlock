@@ -38,6 +38,7 @@ function age(date: number | null): string {
 export class StatusTable {
   private rows = new Map<string, { version: string; row: Row }>();
   private run = 0;
+  private loadedVersion = -1;
   private container: HTMLElement | null = null;
   private progress: TimedProgress | null = null;
 
@@ -46,15 +47,18 @@ export class StatusTable {
   render(container: HTMLElement) {
     this.container = container;
     const manifests = this.plugin.manager.manifests;
-    const stale = this.plugin
-      .installedIds()
-      .some((id) => this.rows.get(id)?.version !== manifests[id]?.version);
+    const stale =
+      this.loadedVersion !== this.plugin.resultsVersion ||
+      this.plugin
+        .installedIds()
+        .some((id) => this.rows.get(id)?.version !== manifests[id]?.version);
     if (stale) void this.load();
     else this.draw();
   }
 
   private async load() {
     const run = ++this.run;
+    this.loadedVersion = this.plugin.resultsVersion;
     const manifests = this.plugin.manager.manifests;
     const ids = this.plugin.installedIds();
     this.rows = new Map(
@@ -118,7 +122,7 @@ export class StatusTable {
         b
           .setButtonText("Refresh")
           .setDisabled(this.progress !== null)
-          .onClick(() => void this.load()),
+          .onClick(() => void this.plugin.checkWithFeedback()),
       );
     if (this.progress) renderProgress(el, this.progress);
     const table = el
