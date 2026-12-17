@@ -1,7 +1,7 @@
 {
   "id": "airlock",
   "name": "Airlock",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "minAppVersion": "1.15.1",
   "description": "Hold community plugin updates until they are old enough, verify their build attestations, and review the changes before installing.",
   "author": "Hugo Haas",
