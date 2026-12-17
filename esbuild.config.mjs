@@ -16,6 +16,8 @@ const context = await esbuild.context({
         js: banner,
     },
     minify: true,
+    // tuf-browser falls back to localStorage, which is shared by every vault.
+    define: { localStorage: 'undefined' },
     entryPoints: ['src/main.ts'],
     bundle: true,
     external: [
