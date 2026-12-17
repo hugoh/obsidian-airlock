@@ -9,6 +9,7 @@ import {
 import { type Assessment, errorMessage } from "../assess";
 import { NEW_TOKEN_URL } from "../github";
 import type AirlockPlugin from "../main";
+import { type NoteBlock, parseNotes, type Span } from "../notes";
 import { readyLabel } from "../readyLabel";
 import { compareUrl, lineKind, notesBetween, shippedDiff } from "../review";
 import { renderProgress } from "./progressBar";
@@ -293,11 +294,10 @@ export class ReviewView extends ItemView {
       );
       for (const release of releases) {
         into.createEl("h3", { text: release.tag });
-        // Plain text on purpose: MarkdownRenderer would run other plugins' code block processors on untrusted notes.
-        into.createDiv({
-          cls: "airlock-notes",
-          text: release.notes || "No release notes.",
-        });
+        renderNotes(
+          into.createDiv({ cls: "airlock-notes" }),
+          release.notes || "No release notes.",
+        );
       }
     });
     tab("Source changes", async (into) => {
@@ -404,5 +404,36 @@ function renderPatch(parent: HTMLElement, patch: string) {
       cls: `airlock-line airlock-${lineKind(line)}`,
       text: line || " ",
     });
+  }
+}
+
+// Built from DOM nodes, never MarkdownRenderer, which would run other plugins' code block processors on untrusted notes.
+function renderNotes(into: HTMLElement, markdown: string): void {
+  let list: HTMLElement | undefined;
+  for (const block of parseNotes(markdown)) {
+    if (block.kind === "item") {
+      list ??= into.createEl("ul");
+      renderSpans(list.createEl("li"), block.inline);
+      continue;
+    }
+    list = undefined;
+    renderBlock(into, block);
+  }
+}
+
+function renderBlock(into: HTMLElement, block: NoteBlock): void {
+  const el =
+    block.kind === "heading"
+      ? into.createEl(block.level <= 2 ? "h4" : "h5")
+      : into.createEl("p");
+  renderSpans(el, block.inline);
+}
+
+function renderSpans(into: HTMLElement, spans: Span[]): void {
+  for (const span of spans) {
+    if (span.href) into.createEl("a", { text: span.text, href: span.href });
+    else if (span.code) into.createEl("code", { text: span.text });
+    else if (span.bold) into.createEl("strong", { text: span.text });
+    else into.appendText(span.text);
   }
 }
