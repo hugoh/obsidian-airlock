@@ -15,6 +15,7 @@ import { dueForCheck, effective, normalize, type Settings } from "./settings";
 import { AirlockSettingTab } from "./settingsTab";
 import { sigstoreVerifier } from "./sigstore";
 import { type PluginStatus, pluginStatus } from "./status";
+import type { Progress } from "./progress";
 import { checkSummary } from "./summary";
 import { deviceVerifier, verificationProblem } from "./support";
 import { REVIEW_VIEW, ReviewView } from "./ui/reviewView";
@@ -56,6 +57,7 @@ export default class AirlockPlugin extends Plugin {
   pending: PendingUpdate[] = [];
   errors: string[] = [];
   private checked = 0;
+  progress: (Progress & { startedAt: number }) | null = null;
   private skipped: string[] = [];
   http: Http = async (url, headers) => {
     const res = await requestUrl({ url, headers, throw: false });
@@ -465,7 +467,10 @@ export default class AirlockPlugin extends Plugin {
       const included = new Set(manifests.map((m) => m.id));
       pending.push(...this.pending.filter((p) => !included.has(p.id)));
       let unchecked: string[] = [];
+      const startedAt = Date.now();
       for (const [i, manifest] of manifests.entries()) {
+        this.progress = { done: i, total: manifests.length, startedAt };
+        this.refreshViews();
         const repo = repos.get(manifest.id);
         if (!repo) {
           if (manifest.id !== this.manifest.id)
@@ -525,10 +530,12 @@ export default class AirlockPlugin extends Plugin {
         this.app.saveLocalStorage("airlock-last-check", Date.now());
       }
     } catch (e) {
+      this.progress = null;
       this.errors = [String(e)];
       this.changed();
       return;
     }
+    this.progress = null;
     this.pending = pending.filter(
       (p) => this.manager.manifests[p.id]?.version === p.installed,
     );
@@ -545,6 +552,10 @@ export default class AirlockPlugin extends Plugin {
   changed() {
     this.app.saveLocalStorage("airlock-pending", this.pending);
     this.renderBadges();
+    this.refreshViews();
+  }
+
+  private refreshViews() {
     for (const leaf of this.app.workspace.getLeavesOfType(REVIEW_VIEW)) {
       if (leaf.view instanceof ReviewView) leaf.view.refresh();
     }

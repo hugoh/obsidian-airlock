@@ -10,6 +10,7 @@ import { type Assessment, errorMessage } from "../assess";
 import { NEW_TOKEN_URL } from "../github";
 import type AirlockPlugin from "../main";
 import { compareUrl, lineKind, notesBetween, shippedDiff } from "../review";
+import { progressLabel } from "../progress";
 import { StatusTable } from "./statusTable";
 
 export const REVIEW_VIEW = "airlock-review";
@@ -154,11 +155,24 @@ export class ReviewView extends ItemView {
       .setName("Plugin updates")
       .setHeading()
       .addButton((b) =>
-        b.setButtonText("Check now").onClick(async () => {
-          b.setDisabled(true);
-          await this.plugin.checkWithFeedback();
-        }),
+        b
+          .setButtonText("Check now")
+          .setDisabled(this.plugin.progress !== null)
+          .onClick(async () => {
+            b.setDisabled(true);
+            await this.plugin.checkWithFeedback();
+          }),
       );
+    const { progress } = this.plugin;
+    if (progress) {
+      const bar = el.createDiv({ cls: "airlock-progress" });
+      bar.createEl("progress", {
+        attr: { max: String(progress.total), value: String(progress.done) },
+      });
+      bar.createSpan({
+        text: progressLabel(progress, Date.now() - progress.startedAt),
+      });
+    }
     if (!this.plugin.gateActive) {
       el.createDiv({
         cls: "airlock-warning",
