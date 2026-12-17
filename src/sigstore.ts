@@ -24,7 +24,7 @@ function builtFrom(repo: string): VerificationPolicy {
 
 export function sigstoreVerifier(
   loadRoot: () => Promise<TrustedRoot> = (() => {
-    const provider = new TrustedRootProvider();
+    const provider = new TrustedRootProvider({ disableCache: true });
     return () => provider.getTrustedRoot();
   })(),
 ): Verifier {
