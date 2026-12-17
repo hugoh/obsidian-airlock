@@ -169,6 +169,24 @@ describe("pluginStatus", () => {
     expect(s.newest?.attestation).toBe("skipped");
   });
 
+  test("reports why an attestation could not be checked", async () => {
+    const s = await pluginStatus(
+      plugin,
+      deps(
+        [release("1.1.0", 30), old],
+        {},
+        {
+          status: async (_repo, _digest, problems) => {
+            problems?.push("GitHub answered 403");
+            return "unknown";
+          },
+        },
+      ),
+    );
+    expect(s.installed.problem).toBe("GitHub answered 403");
+    expect(s.newest?.problem).toBe("GitHub answered 403");
+  });
+
   test("installed release is older than the first page of releases", async () => {
     const s = await pluginStatus(
       plugin,

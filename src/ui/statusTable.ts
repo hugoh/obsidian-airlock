@@ -3,6 +3,7 @@ import { errorMessage } from "../assess";
 import type AirlockPlugin from "../main";
 import type { AssetStatus } from "../policy";
 import type { PluginStatus } from "../status";
+import { renderProgress, type TimedProgress } from "./progressBar";
 
 type Row =
   | { kind: "loading" }
@@ -38,6 +39,7 @@ export class StatusTable {
   private rows = new Map<string, { version: string; row: Row }>();
   private run = 0;
   private container: HTMLElement | null = null;
+  private progress: TimedProgress | null = null;
 
   constructor(private plugin: AirlockPlugin) {}
 
@@ -61,6 +63,10 @@ export class StatusTable {
         { version: manifests[id]?.version ?? "", row: { kind: "loading" } },
       ]),
     );
+    const startedAt = Date.now();
+    this.progress = ids.length
+      ? { done: 0, total: ids.length, startedAt }
+      : null;
     this.draw();
     let repos: Map<string, string>;
     try {
@@ -69,10 +75,11 @@ export class StatusTable {
       for (const entry of this.rows.values()) {
         entry.row = { kind: "error", message: String(e) };
       }
+      this.progress = null;
       this.draw();
       return;
     }
-    for (const id of ids) {
+    for (const [done, id] of ids.entries()) {
       const entry = this.rows.get(id);
       const repo = repos.get(id);
       if (!entry) continue;
@@ -91,6 +98,10 @@ export class StatusTable {
       }
       if (run !== this.run) return;
       entry.row = row;
+      this.progress =
+        done + 1 < ids.length
+          ? { done: done + 1, total: ids.length, startedAt }
+          : null;
       this.draw();
     }
   }
@@ -104,8 +115,12 @@ export class StatusTable {
         "Attestations are for main.js as published in each release. Policy is whether the files of the newest version pass your minimum age and attestation settings.",
       )
       .addButton((b) =>
-        b.setButtonText("Refresh").onClick(() => void this.load()),
+        b
+          .setButtonText("Refresh")
+          .setDisabled(this.progress !== null)
+          .onClick(() => void this.load()),
       );
+    if (this.progress) renderProgress(el, this.progress);
     const table = el
       .createDiv({ cls: "airlock-status-scroll" })
       .createEl("table", { cls: "airlock-status" });
@@ -133,8 +148,9 @@ export class StatusTable {
         continue;
       }
       const { installed, newest, policy } = row.status;
-      for (const v of [installed, newest]) {
-        const td = tr.createEl("td");
+      const upToDate = policy.state === "up-to-date";
+      for (const v of upToDate ? [installed] : [installed, newest]) {
+        const td = tr.createEl("td", upToDate ? { attr: { colspan: 2 } } : {});
         if (!v) {
           td.setText("—");
           continue;
@@ -148,6 +164,9 @@ export class StatusTable {
           text: `Attestation: ${attestation}`,
           attr: { "data-status": v.attestation ?? "" },
         });
+        if (v.problem) {
+          td.createDiv({ cls: "airlock-muted", text: v.problem });
+        }
       }
       const td = tr.createEl("td");
       td.createDiv({

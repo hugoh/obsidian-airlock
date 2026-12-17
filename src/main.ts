@@ -11,12 +11,15 @@ import { assetStatus, type Verifier } from "./attestation";
 import { type Approval, canInstall, installGate } from "./gate";
 import { GitHub, type Http, RateLimitError } from "./github";
 import { writePluginFiles } from "./installer";
+import { runPool } from "./pool";
+import { progressLabel } from "./progress";
 import { dueForCheck, effective, normalize, type Settings } from "./settings";
 import { AirlockSettingTab } from "./settingsTab";
 import { sigstoreVerifier } from "./sigstore";
 import { type PluginStatus, pluginStatus } from "./status";
 import { checkSummary } from "./summary";
 import { deviceVerifier, verificationProblem } from "./support";
+import type { TimedProgress } from "./ui/progressBar";
 import { REVIEW_VIEW, ReviewView } from "./ui/reviewView";
 
 const COMMUNITY_LIST =
@@ -50,12 +53,26 @@ export interface PendingUpdate extends Update {
   installed: string;
 }
 
+type Outcome =
+  | { kind: "skipped" }
+  | { kind: "limited" }
+  | {
+      kind: "checked";
+      repo: string;
+      version: string;
+      update: Update | null;
+      failure: string | null;
+    };
+
 export default class AirlockPlugin extends Plugin {
   settings!: Settings;
   private loaded = false;
   pending: PendingUpdate[] = [];
   errors: string[] = [];
   private checked = 0;
+  checkConcurrency = 4;
+  progress: TimedProgress | null = null;
+  private progressListeners = new Set<(p: TimedProgress | null) => void>();
   private skipped: string[] = [];
   http: Http = async (url, headers) => {
     const res = await requestUrl({ url, headers, throw: false });
@@ -208,12 +225,13 @@ export default class AirlockPlugin extends Plugin {
       releases: (repo) => this.github.releases(repo),
       releaseByTag: (repo, tag) => this.github.releaseByTag(repo, tag),
       download: (url) => this.github.download(url),
-      status: (repo, digest) =>
+      status: (repo, digest, problems) =>
         assetStatus(
           repo,
           digest,
           (r, d) => this.github.attestations(r, d),
           this.verifier,
+          problems,
         ),
       readLocal: async (name) => {
         const path = `${dir}/${name}`;
@@ -406,7 +424,18 @@ export default class AirlockPlugin extends Plugin {
 
   async checkWithFeedback() {
     const notice = new Notice("Airlock: checking for plugin updates…", 0);
-    await this.check();
+    const stopListening = this.onProgress((p) => {
+      if (p) {
+        notice.setMessage(
+          `Airlock: ${progressLabel(p, Date.now() - p.startedAt).toLowerCase()}`,
+        );
+      }
+    });
+    try {
+      await this.check();
+    } finally {
+      stopListening();
+    }
     notice.setMessage(
       checkSummary({
         pending: this.pending,
@@ -464,44 +493,79 @@ export default class AirlockPlugin extends Plugin {
       const manifests = this.toCheck(resuming);
       const included = new Set(manifests.map((m) => m.id));
       pending.push(...this.pending.filter((p) => !included.has(p.id)));
-      let unchecked: string[] = [];
+      const startedAt = Date.now();
+      let finished = 0;
+      const finish = () =>
+        this.setProgress({
+          done: ++finished,
+          total: manifests.length,
+          startedAt,
+        });
+      this.setProgress({ done: 0, total: manifests.length, startedAt });
+      const limitsBefore = this.github.rateLimits;
+      const outcomes = await runPool(
+        manifests,
+        this.checkConcurrency,
+        async (manifest): Promise<Outcome> => {
+          const repo = repos.get(manifest.id);
+          if (!repo) {
+            if (manifest.id !== this.manifest.id)
+              this.skipped.push(manifest.name);
+            finish();
+            return { kind: "skipped" };
+          }
+          const limits = this.github.rateLimits;
+          let update: Update | null = null;
+          let failure: string | null = null;
+          const installed = {
+            id: manifest.id,
+            repo,
+            version: manifest.version,
+          };
+          try {
+            const previous = this.pending.find(
+              (p) =>
+                p.id === manifest.id &&
+                p.repo === repo &&
+                p.installed === manifest.version,
+            );
+            update = await findUpdate(
+              installed,
+              this.deps(installed),
+              previous?.assessment,
+            );
+          } catch (e) {
+            failure = String(e);
+          }
+          const limited = this.github.rateLimits > limits;
+          finish();
+          return limited
+            ? { kind: "limited" }
+            : {
+                kind: "checked",
+                repo,
+                version: installed.version,
+                update,
+                failure,
+              };
+        },
+        () => this.github.rateLimits > limitsBefore,
+      );
+      const unchecked: string[] = [];
       for (const [i, manifest] of manifests.entries()) {
-        const repo = repos.get(manifest.id);
-        if (!repo) {
-          if (manifest.id !== this.manifest.id)
-            this.skipped.push(manifest.name);
+        const outcome = outcomes[i];
+        if (outcome?.kind === "skipped") continue;
+        if (!outcome || outcome.kind === "limited") {
+          unchecked.push(manifest.id);
+          pending.push(...this.pending.filter((p) => p.id === manifest.id));
           continue;
         }
-        const limits = this.github.rateLimits;
-        let update: Update | null = null;
-        let failure: string | null = null;
-        const installed = { id: manifest.id, repo, version: manifest.version };
-        try {
-          const previous = this.pending.find(
-            (p) =>
-              p.id === manifest.id &&
-              p.repo === repo &&
-              p.installed === manifest.version,
-          );
-          update = await findUpdate(
-            installed,
-            this.deps(installed),
-            previous?.assessment,
-          );
-        } catch (e) {
-          failure = String(e);
-        }
-        if (this.github.rateLimits > limits) {
-          unchecked = manifests.slice(i).map((m) => m.id);
-          pending.push(...this.pending.filter((p) => unchecked.includes(p.id)));
-          errors.push(new RateLimitError(this.token() !== null).message);
-          break;
-        }
         this.checked++;
-        if (failure) {
-          errors.push(`${manifest.name}: ${failure}`);
+        if (outcome.failure) {
+          errors.push(`${manifest.name}: ${outcome.failure}`);
           pending.push(...this.pending.filter((p) => p.id === manifest.id));
-        } else if (update) {
+        } else if (outcome.update) {
+          const { update, repo } = outcome;
           const { files: _files, ...assessment } = update.assessment;
           pending.push({
             latest: update.latest,
@@ -509,11 +573,12 @@ export default class AirlockPlugin extends Plugin {
             id: manifest.id,
             name: manifest.name,
             repo,
-            installed: manifest.version,
+            installed: outcome.version,
           });
         }
       }
       if (unchecked.length) {
+        errors.push(new RateLimitError(this.token() !== null).message);
         this.app.saveLocalStorage("airlock-unchecked", unchecked);
         this.app.saveLocalStorage(
           "airlock-retry-at",
@@ -525,10 +590,12 @@ export default class AirlockPlugin extends Plugin {
         this.app.saveLocalStorage("airlock-last-check", Date.now());
       }
     } catch (e) {
+      this.setProgress(null);
       this.errors = [String(e)];
       this.changed();
       return;
     }
+    this.setProgress(null);
     this.pending = pending.filter(
       (p) => this.manager.manifests[p.id]?.version === p.installed,
     );
@@ -545,6 +612,21 @@ export default class AirlockPlugin extends Plugin {
   changed() {
     this.app.saveLocalStorage("airlock-pending", this.pending);
     this.renderBadges();
+    this.refreshViews();
+  }
+
+  onProgress(listener: (p: TimedProgress | null) => void): () => void {
+    this.progressListeners.add(listener);
+    return () => void this.progressListeners.delete(listener);
+  }
+
+  private setProgress(progress: TimedProgress | null) {
+    this.progress = progress;
+    for (const listener of this.progressListeners) listener(progress);
+    this.refreshViews();
+  }
+
+  private refreshViews() {
     for (const leaf of this.app.workspace.getLeavesOfType(REVIEW_VIEW)) {
       if (leaf.view instanceof ReviewView) leaf.view.refresh();
     }

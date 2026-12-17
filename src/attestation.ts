@@ -41,13 +41,15 @@ export async function assetStatus(
   sha256: string,
   lookup: (repo: string, sha256: string) => Promise<unknown[]>,
   verify: Verifier,
+  problems: string[] = [],
 ): Promise<AssetStatus> {
   let bundles: unknown[];
   try {
     bundles = (await lookup(repo, sha256)).filter(
       (bundle) => !isReleaseAttestation(bundle),
     );
-  } catch {
+  } catch (e) {
+    problems.push(e instanceof Error ? e.message : String(e));
     return "unknown";
   }
   if (bundles.length === 0) return "none";
@@ -58,7 +60,8 @@ export async function assetStatus(
       if (result.kind !== "rejected" && covers(result.payload, sha256)) {
         return result.kind === "verified" ? "valid" : "present";
       }
-    } catch {
+    } catch (e) {
+      problems.push(e instanceof Error ? e.message : String(e));
       unavailable = true;
     }
   }

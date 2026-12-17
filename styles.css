@@ -121,3 +121,21 @@
 .airlock-status [data-state="too-new"] {
   color: var(--text-warning);
 }
+
+.airlock-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  margin-bottom: var(--size-4-3);
+}
+
+.airlock-progress progress {
+  flex: 1;
+  min-width: 0;
+}
+
+.airlock-progress span {
+  flex: none;
+  padding-inline-start: var(--size-4-2);
+  white-space: nowrap;
+}

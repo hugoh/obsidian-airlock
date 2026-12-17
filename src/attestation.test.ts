@@ -62,6 +62,22 @@ describe("assetStatus", () => {
     expect(await assetStatus("o/r", DIGEST, has({}), down)).toBe("unknown");
   });
 
+  test("explains why a check could not be completed", async () => {
+    const fail = async () => {
+      throw new Error("GitHub answered 403: rate limited");
+    };
+    const lookupProblems: string[] = [];
+    await assetStatus("o/r", DIGEST, fail, verifies(DIGEST), lookupProblems);
+    expect(lookupProblems).toEqual(["GitHub answered 403: rate limited"]);
+
+    const down: Verifier = async () => {
+      throw new Error("TUF unreachable");
+    };
+    const verifyProblems: string[] = [];
+    await assetStatus("o/r", DIGEST, has({}), down, verifyProblems);
+    expect(verifyProblems).toEqual(["TUF unreachable"]);
+  });
+
   test("one good attestation among bad ones is enough", async () => {
     let n = 0;
     const second: Verifier = async () =>
