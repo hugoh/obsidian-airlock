@@ -7,6 +7,23 @@
   margin-bottom: var(--size-4-3);
 }
 
+.airlock-summary ul {
+  list-style: none;
+  padding-inline-start: 0;
+}
+
+.airlock-check[data-tone="ok"] {
+  color: var(--text-success);
+}
+
+.airlock-check[data-tone="warn"] {
+  color: var(--text-warning);
+}
+
+.airlock-check[data-tone="error"] {
+  color: var(--text-error);
+}
+
 .airlock-tabs {
   display: flex;
   gap: var(--size-4-2);
@@ -62,7 +79,8 @@
   color: var(--text-success);
 }
 
-.airlock-token-status[data-state="invalid"] {
+.airlock-token-status[data-state="invalid"],
+.airlock-token-status[data-state="missing"] {
   color: var(--text-error);
 }
 

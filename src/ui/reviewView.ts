@@ -38,6 +38,41 @@ const ATTESTATION_LABELS = {
   skipped: "attestation not checked (no GitHub token)",
 };
 
+type Tone = "ok" | "warn" | "error";
+
+const ICONS: Record<Tone, string> = { ok: "✓", warn: "⚠", error: "✗" };
+
+const STATUS_TONES: Record<Assessment["status"], Tone> = {
+  ready: "ok",
+  warn: "warn",
+  "too-new": "warn",
+  blocked: "error",
+  retry: "warn",
+  incompatible: "error",
+};
+
+const ATTESTATION_TONES: Record<keyof typeof ATTESTATION_LABELS, Tone> = {
+  valid: "ok",
+  present: "warn",
+  none: "warn",
+  invalid: "error",
+  unknown: "warn",
+  skipped: "error",
+};
+
+function check(
+  parent: HTMLElement,
+  tag: "strong" | "li",
+  tone: Tone,
+  text: string,
+) {
+  parent.createEl(tag, {
+    cls: "airlock-check",
+    text: `${ICONS[tone]} ${text}`,
+    attr: { "data-tone": tone },
+  });
+}
+
 export class ReviewView extends ItemView {
   private target: Target | null = null;
   private generation = 0;
@@ -182,12 +217,17 @@ export class ReviewView extends ItemView {
     loading.remove();
 
     const summary = el.createDiv({ cls: "airlock-summary" });
-    summary.createEl("strong", { text: STATUS_LABELS[assessment.status] });
+    const tone = STATUS_TONES[assessment.status];
+    check(summary, "strong", tone, STATUS_LABELS[assessment.status]);
     const facts = summary.createEl("ul");
-    for (const reason of assessment.reasons)
-      facts.createEl("li", { text: reason });
+    for (const reason of assessment.reasons) check(facts, "li", tone, reason);
     for (const [name, status] of Object.entries(assessment.attestations)) {
-      facts.createEl("li", { text: `${name}: ${ATTESTATION_LABELS[status]}` });
+      check(
+        facts,
+        "li",
+        ATTESTATION_TONES[status],
+        `${name}: ${ATTESTATION_LABELS[status]}`,
+      );
     }
     summary.createEl("a", {
       text: "Compare on GitHub",
@@ -259,6 +299,7 @@ export class ReviewView extends ItemView {
       );
       if (files.length === 0)
         into.setText("No source changes between these tags.");
+      else addExpandToggle(into);
       for (const file of files) {
         const details = into.createEl("details");
         details.createEl("summary", {
@@ -330,6 +371,21 @@ export class ReviewView extends ItemView {
       new Notice(`Airlock: installation failed. ${String(e)}`);
     }
   }
+}
+
+function addExpandToggle(container: HTMLElement) {
+  const button = container.createEl("button");
+  const all = () => Array.from(container.querySelectorAll("details"));
+  const allOpen = () => all().every((d) => d.open);
+  const label = () => button.setText(allOpen() ? "Collapse all" : "Expand all");
+  button.setText("Expand all");
+  button.addEventListener("click", () => {
+    const open = !allOpen();
+    for (const d of all()) d.open = open;
+    label();
+  });
+  // `toggle` does not bubble, so catch it on the way down.
+  container.addEventListener("toggle", label, true);
 }
 
 function renderPatch(parent: HTMLElement, patch: string) {

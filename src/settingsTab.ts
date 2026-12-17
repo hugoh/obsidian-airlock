@@ -20,7 +20,7 @@ function describeToken(check: TokenCheck): string {
     case "invalid":
       return "✗ GitHub rejected this token. It may have expired or been revoked.";
     case "missing":
-      return "No token on this device. Attestation checks are off.";
+      return "⚠ No token on this device. Attestation checks are off.";
     case "unreachable":
       return `Could not check the token: ${check.reason}`;
   }

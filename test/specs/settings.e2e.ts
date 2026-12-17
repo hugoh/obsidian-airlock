@@ -72,7 +72,21 @@ describe("The GitHub token setting", () => {
 
   it("says checks are off without a token", async () => {
     await openSettingsWith("", 200);
-    await shows("Attestation checks are off");
+    await shows("⚠ No token on this device. Attestation checks are off");
+    const [color, error] = await browser.executeObsidian(({ app }) => {
+      const status = (app as any).setting.modalEl.querySelector(
+        ".airlock-token-status",
+      );
+      const win = status.ownerDocument.defaultView;
+      const probe = status.parentElement.createDiv();
+      probe.style.color = "var(--text-error)";
+      const colors = [status, probe].map(
+        (el) => win.getComputedStyle(el).color,
+      );
+      probe.remove();
+      return colors;
+    });
+    expect(color).toBe(error);
   });
 
   it("does not call a token invalid when GitHub is down", async () => {
