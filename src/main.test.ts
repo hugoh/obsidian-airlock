@@ -160,6 +160,25 @@ describe("a check", () => {
   });
 });
 
+describe("a check's progress listener", () => {
+  test("hears each plugin start, then nothing is left in progress", async () => {
+    const w = withPlugins(["a", "b", "c"]);
+    const heard: (number | undefined)[] = [];
+    w.plugin.onProgress((p) => heard.push(p?.done));
+    await w.plugin.check();
+    expect(heard).toEqual([0, 1, 2, undefined]);
+    expect(w.plugin.progress).toBeNull();
+  });
+
+  test("stops hearing once removed", async () => {
+    const w = withPlugins(["a", "b"]);
+    const heard: unknown[] = [];
+    w.plugin.onProgress((p) => heard.push(p))();
+    await w.plugin.check();
+    expect(heard).toEqual([]);
+  });
+});
+
 describe("a check that hits GitHub's rate limit", () => {
   const limitAt = (w: ReturnType<typeof withPlugins>, at: string) =>
     w.onReleases(async (id) => {

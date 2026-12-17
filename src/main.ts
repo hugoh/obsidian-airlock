@@ -15,7 +15,7 @@ import { dueForCheck, effective, normalize, type Settings } from "./settings";
 import { AirlockSettingTab } from "./settingsTab";
 import { sigstoreVerifier } from "./sigstore";
 import { type PluginStatus, pluginStatus } from "./status";
-import type { Progress } from "./progress";
+import { type Progress, progressLabel } from "./progress";
 import { checkSummary } from "./summary";
 import { deviceVerifier, verificationProblem } from "./support";
 import { REVIEW_VIEW, ReviewView } from "./ui/reviewView";
@@ -51,13 +51,16 @@ export interface PendingUpdate extends Update {
   installed: string;
 }
 
+type CheckProgress = Progress & { startedAt: number };
+
 export default class AirlockPlugin extends Plugin {
   settings!: Settings;
   private loaded = false;
   pending: PendingUpdate[] = [];
   errors: string[] = [];
   private checked = 0;
-  progress: (Progress & { startedAt: number }) | null = null;
+  progress: CheckProgress | null = null;
+  private progressListeners = new Set<(p: CheckProgress | null) => void>();
   private skipped: string[] = [];
   http: Http = async (url, headers) => {
     const res = await requestUrl({ url, headers, throw: false });
@@ -408,7 +411,18 @@ export default class AirlockPlugin extends Plugin {
 
   async checkWithFeedback() {
     const notice = new Notice("Airlock: checking for plugin updates…", 0);
-    await this.check();
+    const stopListening = this.onProgress((p) => {
+      if (p) {
+        notice.setMessage(
+          `Airlock: ${progressLabel(p, Date.now() - p.startedAt).toLowerCase()}`,
+        );
+      }
+    });
+    try {
+      await this.check();
+    } finally {
+      stopListening();
+    }
     notice.setMessage(
       checkSummary({
         pending: this.pending,
@@ -469,8 +483,7 @@ export default class AirlockPlugin extends Plugin {
       let unchecked: string[] = [];
       const startedAt = Date.now();
       for (const [i, manifest] of manifests.entries()) {
-        this.progress = { done: i, total: manifests.length, startedAt };
-        this.refreshViews();
+        this.setProgress({ done: i, total: manifests.length, startedAt });
         const repo = repos.get(manifest.id);
         if (!repo) {
           if (manifest.id !== this.manifest.id)
@@ -530,12 +543,12 @@ export default class AirlockPlugin extends Plugin {
         this.app.saveLocalStorage("airlock-last-check", Date.now());
       }
     } catch (e) {
-      this.progress = null;
+      this.setProgress(null);
       this.errors = [String(e)];
       this.changed();
       return;
     }
-    this.progress = null;
+    this.setProgress(null);
     this.pending = pending.filter(
       (p) => this.manager.manifests[p.id]?.version === p.installed,
     );
@@ -552,6 +565,17 @@ export default class AirlockPlugin extends Plugin {
   changed() {
     this.app.saveLocalStorage("airlock-pending", this.pending);
     this.renderBadges();
+    this.refreshViews();
+  }
+
+  onProgress(listener: (p: CheckProgress | null) => void): () => void {
+    this.progressListeners.add(listener);
+    return () => void this.progressListeners.delete(listener);
+  }
+
+  private setProgress(progress: CheckProgress | null) {
+    this.progress = progress;
+    for (const listener of this.progressListeners) listener(progress);
     this.refreshViews();
   }
 
