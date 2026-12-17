@@ -108,7 +108,7 @@ describe("On mobile", () => {
         }
         if (
           url.includes(
-            "/attestations/sha256:" + (window as any).airlockTestDigest,
+            `/attestations/sha256:${(window as any).airlockTestDigest}`,
           )
         ) {
           const payload = btoa(
