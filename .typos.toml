@@ -1,0 +1,2 @@
+[files]
+extend-exclude = ["CHANGELOG.md", "src/i18n.ts", "pnpm-lock.yaml", "versions.json"]

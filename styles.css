@@ -1,0 +1,105 @@
+.airlock-warning {
+  color: var(--text-error);
+  margin-bottom: var(--size-4-3);
+}
+
+.airlock-summary {
+  margin-bottom: var(--size-4-3);
+}
+
+.airlock-tabs {
+  display: flex;
+  gap: var(--size-4-2);
+  margin-bottom: var(--size-4-3);
+}
+
+.airlock-notes {
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.airlock-diff {
+  font-size: var(--font-smaller);
+  overflow-x: auto;
+  user-select: text;
+}
+
+.airlock-line {
+  white-space: pre;
+}
+
+.airlock-add {
+  background-color: rgba(var(--color-green-rgb), 0.15);
+}
+
+.airlock-del {
+  background-color: rgba(var(--color-red-rgb), 0.15);
+}
+
+.airlock-hunk {
+  color: var(--text-muted);
+}
+
+.airlock-ribbon {
+  position: relative;
+}
+
+.airlock-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+}
+
+.airlock-token-status[data-state="valid"] {
+  color: var(--text-success);
+}
+
+.airlock-token-status[data-state="invalid"] {
+  color: var(--text-error);
+}
+
+.airlock-status-scroll {
+  overflow-x: auto;
+}
+
+.airlock-status {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-ui-small);
+}
+
+.airlock-status th,
+.airlock-status td {
+  padding: var(--size-4-2);
+  border-bottom: 1px solid var(--background-modifier-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.airlock-status th,
+.airlock-muted,
+.airlock-attestation {
+  color: var(--text-muted);
+}
+
+.airlock-attestation[data-status="valid"],
+.airlock-status [data-state="met"] {
+  color: var(--text-success);
+}
+
+.airlock-attestation[data-status="invalid"],
+.airlock-status [data-state="blocked"] {
+  color: var(--text-error);
+}
+
+.airlock-status [data-state="too-new"] {
+  color: var(--text-warning);
+}

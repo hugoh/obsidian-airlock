@@ -1,0 +1,212 @@
+import {
+  type App,
+  debounce,
+  PluginSettingTab,
+  type SettingDefinitionItem,
+  type SettingGroupItem,
+} from "obsidian";
+import { NEW_TOKEN_URL, type TokenCheck } from "./github";
+import type AirlockPlugin from "./main";
+import { MODES, normalize, type Settings } from "./settings";
+
+type Key = keyof Settings;
+
+const TOKEN_SECRET = "airlock-github-token";
+
+function describeToken(check: TokenCheck): string {
+  switch (check.state) {
+    case "valid":
+      return `✓ Token is valid (signed in as ${check.login}). Attestation checks are on.`;
+    case "invalid":
+      return "✗ GitHub rejected this token. It may have expired or been revoked.";
+    case "missing":
+      return "No token on this device. Attestation checks are off.";
+    case "unreachable":
+      return `Could not check the token: ${check.reason}`;
+  }
+}
+
+export class AirlockSettingTab extends PluginSettingTab {
+  constructor(
+    app: App,
+    private plugin: AirlockPlugin,
+  ) {
+    super(app, plugin);
+  }
+
+  override getSettingDefinitions(): SettingDefinitionItem[] {
+    const overrides: SettingGroupItem[] = this.plugin
+      .installedIds()
+      .map((id) => ({
+        name: id,
+        render: (setting) => {
+          const current = () => this.plugin.settings.overrides[id] ?? {};
+          const save = (patch: object) =>
+            this.plugin.updateSettings({
+              overrides: {
+                ...this.plugin.settings.overrides,
+                [id]: { ...current(), ...patch },
+              },
+            });
+          setting
+            .addText((text) =>
+              text
+                .setPlaceholder("Default days")
+                .setValue(current().minAgeDays?.toString() ?? "")
+                .onChange((value) =>
+                  save({
+                    minAgeDays: value.trim() === "" ? undefined : Number(value),
+                  }),
+                ),
+            )
+            .addDropdown((dropdown) =>
+              dropdown
+                .addOptions({ "": "Default policy", ...MODES })
+                .setValue(current().mode ?? "")
+                .onChange((value) => save({ mode: value || undefined })),
+            );
+        },
+      }));
+
+    return [
+      {
+        type: "group",
+        heading: "Update policy",
+        items: [
+          {
+            name: "Minimum release age (days)",
+            desc: "Updates are held until the release and its files are at least this old.",
+            control: { type: "number", key: "minAgeDays", min: 0 },
+          },
+          {
+            name: "Attestations",
+            desc: "What to do about GitHub build attestations. Checked only when a GitHub token is set. A failed verification always blocks.",
+            control: { type: "dropdown", key: "mode", options: MODES },
+          },
+          {
+            name: "Signature verification",
+            render: (setting) => {
+              setting.setDesc(
+                "Checking whether this device can verify signatures…",
+              );
+              void this.plugin.signatureProblem().then(() => {
+                const warning = this.plugin.verificationWarning;
+                setting.setDesc(
+                  warning ?? "✓ This device can verify attestation signatures.",
+                );
+                setting.descEl.toggleClass("airlock-warning", !!warning);
+              });
+            },
+          },
+          {
+            name: "Check for updates every (hours)",
+            control: { type: "number", key: "checkHours", min: 1 },
+          },
+          {
+            name: "GitHub token",
+            render: (setting) => {
+              setting.setDesc(
+                "Required for attestation checks. A token with no permissions is enough. ",
+              );
+              setting.descEl.createEl("a", {
+                text: "Create one on GitHub",
+                href: NEW_TOKEN_URL,
+              });
+              const warning = setting.descEl.createDiv({
+                cls: "airlock-warning airlock-token-warning",
+              });
+              const showWarning = () => {
+                const text = this.plugin.tokenWarning();
+                warning.setText(text ?? "");
+                warning.toggle(!!text);
+              };
+              const status = setting.descEl.createDiv({
+                cls: "airlock-token-status",
+              });
+              let latest = 0;
+              const validate = async () => {
+                const mine = ++latest;
+                showWarning();
+                status.setText("Checking token…");
+                status.dataset.state = "checking";
+                const check = await this.plugin.github.checkToken();
+                if (mine !== latest) return;
+                status.setText(describeToken(check));
+                status.dataset.state = check.state;
+              };
+              const validateSoon = debounce(() => void validate(), 500, true);
+              const id = this.plugin.settings.tokenSecret;
+              setting.settingEl.addClass("airlock-token");
+              setting
+                .addText((text) => {
+                  text.inputEl.type = "password";
+                  text
+                    .setPlaceholder("github_pat_…")
+                    .setValue(
+                      (id && this.app.secretStorage.getSecret(id)) || "",
+                    )
+                    .onChange(async (value) => {
+                      this.app.secretStorage.setSecret(
+                        TOKEN_SECRET,
+                        value.trim(),
+                      );
+                      await this.plugin.updateSettings({
+                        tokenSecret: TOKEN_SECRET,
+                      });
+                      validateSoon();
+                    });
+                })
+                .addExtraButton((button) =>
+                  button
+                    .setIcon("refresh-cw")
+                    .setTooltip("Check token again")
+                    .onClick(() => void validate()),
+                );
+              void validate();
+            },
+          },
+        ],
+      },
+      {
+        type: "group",
+        heading: "Notifications",
+        items: [
+          {
+            name: "Show a notice when updates are ready",
+            control: { type: "toggle", key: "notice" },
+          },
+          {
+            name: "Badge the ribbon icon",
+            control: { type: "toggle", key: "ribbon" },
+          },
+          {
+            name: "Show a count in the status bar",
+            desc: "Desktop only.",
+            control: { type: "toggle", key: "statusBar" },
+          },
+        ],
+      },
+      {
+        type: "group",
+        heading: "Mobile",
+        items: [
+          {
+            name: "Allow plugin updates on mobile",
+            desc: "When off, Airlock blocks plugin updates on mobile. When on, they are checked like on desktop, without the shipped-code diff. Restart Obsidian on mobile after turning this on to get the review page.",
+            control: { type: "toggle", key: "enableMobile" },
+          },
+        ],
+      },
+      { type: "group", heading: "Per-plugin overrides", items: overrides },
+    ];
+  }
+
+  override getControlValue(key: string): unknown {
+    return this.plugin.settings[key as Key];
+  }
+
+  override async setControlValue(key: string, value: unknown): Promise<void> {
+    const next = normalize({ ...this.plugin.settings, [key]: value });
+    await this.plugin.updateSettings({ [key]: next[key as Key] });
+  }
+}

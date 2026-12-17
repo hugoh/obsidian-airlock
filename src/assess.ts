@@ -1,0 +1,303 @@
+import {
+  type AssetStatus,
+  type AttestationMode,
+  compareVersions,
+  type Decision,
+  decide,
+  newerReleases,
+  releaseDate,
+} from "./policy";
+import { INSTALLED_FILES, type Release } from "./types";
+
+export interface Installed {
+  id: string;
+  repo: string;
+  version: string;
+}
+
+export interface Deps {
+  releases(repo: string): Promise<Release[]>;
+  releaseByTag(repo: string, tag: string): Promise<Release | null>;
+  download(url: string): Promise<Uint8Array>;
+  status(repo: string, sha256: string): Promise<AssetStatus>;
+  readLocal(name: string): Promise<Uint8Array | null>;
+  attestedMemory(): string[];
+  remember(attested: string[]): Promise<void>;
+  /** The repository this plugin's updates have come from so far; `repo` becomes it if there is none. */
+  pinRepo(repo: string): Promise<string>;
+  now(): number;
+  appVersion: string;
+  minAgeMs: number;
+  mode: AttestationMode;
+  checkAttestations: boolean;
+}
+
+export interface Assessment {
+  version: string;
+  status: "ready" | "warn" | "too-new" | "blocked" | "retry" | "incompatible";
+  reasons: string[];
+  readyAt: number | null;
+  attestations: Record<string, AssetStatus>;
+  digests: Record<string, string>;
+  /** Present only when every file was downloaded and passed integrity checks. */
+  files?: Record<string, Uint8Array>;
+}
+
+export async function sha256(data: Uint8Array): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", new Uint8Array(data));
+  return Array.from(new Uint8Array(hash), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+// Obsidian appends this to every main.js it installs.
+const OBSIDIAN_SUFFIX = new TextEncoder().encode("\n/* nosourcemap */");
+
+function asPublished(data: Uint8Array): Uint8Array {
+  const at = data.length - OBSIDIAN_SUFFIX.length;
+  return at >= 0 && OBSIDIAN_SUFFIX.every((byte, i) => data[at + i] === byte)
+    ? data.subarray(0, at)
+    : data;
+}
+
+const isAttested = (status: AssetStatus) =>
+  status === "valid" || status === "present";
+
+export async function baseline(
+  plugin: Installed,
+  deps: Pick<
+    Deps,
+    "releaseByTag" | "status" | "readLocal" | "attestedMemory" | "remember"
+  >,
+) {
+  const attested = new Set(deps.attestedMemory());
+  let complete = true;
+  let published: Release | null | undefined;
+  for (const name of INSTALLED_FILES) {
+    if (attested.has(name)) continue;
+    const local = await deps.readLocal(name);
+    let status: AssetStatus = "none";
+    if (local) {
+      const bytes = name === "main.js" ? asPublished(local) : local;
+      status = await deps.status(plugin.repo, await sha256(bytes));
+    }
+    if (!isAttested(status)) {
+      try {
+        published ??= await deps.releaseByTag(plugin.repo, plugin.version);
+        const digest = published?.assets.find((a) => a.name === name)?.digest;
+        if (digest) status = await deps.status(plugin.repo, digest);
+      } catch {
+        status = "unknown";
+      }
+    }
+    if (isAttested(status)) attested.add(name);
+    if (status === "unknown") complete = false;
+  }
+  if (attested.size > deps.attestedMemory().length) {
+    await deps.remember([...attested]);
+  }
+  return { attested: [...attested], complete };
+}
+
+const failed = (
+  version: string,
+  status: Assessment["status"],
+  reason: string,
+): Assessment => ({
+  version,
+  status,
+  reasons: [reason],
+  readyAt: null,
+  attestations: {},
+  digests: {},
+});
+
+export const errorMessage = (e: unknown) =>
+  e instanceof Error ? e.message : String(e);
+
+export async function assess(
+  plugin: Installed,
+  tag: string,
+  deps: Deps,
+): Promise<Assessment> {
+  let release: Release | null;
+  const files: Record<string, Uint8Array> = {};
+  const digests: Record<string, string> = {};
+  try {
+    release = await deps.releaseByTag(plugin.repo, tag);
+    if (!release)
+      return failed(tag, "blocked", `${plugin.repo} has no release ${tag}`);
+    for (const asset of release.assets) {
+      if (!INSTALLED_FILES.includes(asset.name)) continue;
+      const data = await deps.download(asset.url);
+      const digest = await sha256(data);
+      if (asset.digest && asset.digest !== digest) {
+        return failed(
+          tag,
+          "blocked",
+          `${asset.name} does not match the digest GitHub lists for it`,
+        );
+      }
+      files[asset.name] = data;
+      digests[asset.name] = digest;
+    }
+  } catch (e) {
+    return failed(tag, "retry", errorMessage(e));
+  }
+
+  let manifest: { id?: unknown; version?: unknown; minAppVersion?: unknown };
+  try {
+    manifest = JSON.parse(
+      new TextDecoder().decode(files["manifest.json"]),
+    ) as typeof manifest;
+  } catch {
+    return failed(tag, "blocked", "the release has no readable manifest.json");
+  }
+  if (manifest.id !== plugin.id) {
+    return failed(
+      tag,
+      "blocked",
+      `the manifest's id is ${String(manifest.id)}, not ${plugin.id}`,
+    );
+  }
+  if (manifest.version !== tag) {
+    return failed(
+      tag,
+      "blocked",
+      `the manifest's version is ${String(manifest.version)}, not ${tag}`,
+    );
+  }
+  if (
+    typeof manifest.minAppVersion === "string" &&
+    compareVersions(manifest.minAppVersion, deps.appVersion) > 0
+  ) {
+    return failed(
+      tag,
+      "incompatible",
+      `requires Obsidian ${manifest.minAppVersion}`,
+    );
+  }
+
+  const attestations: Record<string, AssetStatus> = {};
+  for (const [name, digest] of Object.entries(digests)) {
+    attestations[name] = deps.checkAttestations
+      ? await deps.status(plugin.repo, digest)
+      : "skipped";
+  }
+  const before = deps.checkAttestations
+    ? await baseline(plugin, deps)
+    : { attested: deps.attestedMemory(), complete: true };
+  let decision: Decision = decide(deps.mode, before.attested, attestations);
+  if (!before.complete && decision.action !== "block") {
+    decision = {
+      action: "retry",
+      reasons: ["could not check whether the installed version was attested"],
+    };
+  }
+
+  const date = releaseDate(release);
+  const readyAt = date === null ? null : date + deps.minAgeMs;
+  const tooNew = readyAt === null || readyAt > deps.now();
+  const refusals: string[] = [];
+  const pinned = await deps.pinRepo(plugin.repo);
+  if (pinned.toLowerCase() !== plugin.repo.toLowerCase()) {
+    refusals.push(
+      `this update comes from ${plugin.repo}, but this plugin used to update from ${pinned}`,
+    );
+  }
+  if (release.prerelease) refusals.push(`${tag} is marked as a prerelease`);
+  if (compareVersions(tag, plugin.version) <= 0) {
+    refusals.push(`${tag} is not newer than the installed ${plugin.version}`);
+  }
+  const reasons = [...refusals, ...decision.reasons];
+  if (tooNew) {
+    reasons.unshift(
+      readyAt === null
+        ? "the release date could not be determined"
+        : "the release is younger than the minimum age",
+    );
+  }
+  const status =
+    decision.action === "block" || refusals.length
+      ? "blocked"
+      : tooNew
+        ? "too-new"
+        : decision.action === "allow"
+          ? "ready"
+          : decision.action;
+  return {
+    version: tag,
+    status,
+    reasons,
+    readyAt,
+    attestations,
+    digests,
+    files,
+  };
+}
+
+export interface Update {
+  latest: string;
+  assessment: Assessment;
+}
+
+type Previous = Omit<Assessment, "files">;
+
+/** `previous` is the last assessment made for this plugin at its installed version, if any. */
+export async function findUpdate(
+  plugin: Installed,
+  deps: Deps,
+  previous?: Previous,
+): Promise<Update | null> {
+  const update = await selectUpdate(plugin, deps, previous);
+  const baselineChecked =
+    update &&
+    update.assessment !== previous &&
+    Object.keys(update.assessment.attestations).length > 0;
+  if (deps.checkAttestations && !baselineChecked) await baseline(plugin, deps);
+  return update;
+}
+
+function stillWaiting(
+  previous: Previous | undefined,
+  tag: string,
+  date: number | null,
+  deps: Deps,
+): previous is Previous {
+  return (
+    previous?.status === "too-new" &&
+    previous.version === tag &&
+    date !== null &&
+    previous.readyAt === date + deps.minAgeMs &&
+    (previous.attestations["main.js"] === "skipped") !== deps.checkAttestations
+  );
+}
+
+async function selectUpdate(
+  plugin: Installed,
+  deps: Deps,
+  previous: Previous | undefined,
+): Promise<Update | null> {
+  const newer = newerReleases(
+    await deps.releases(plugin.repo),
+    plugin.version,
+    deps.now(),
+    deps.minAgeMs,
+  );
+  const latest = newer[0]?.release.tag;
+  if (!latest) return null;
+  const maturing = newer
+    .filter((c) => !c.oldEnough)
+    .sort((a, b) => (a.date ?? Infinity) - (b.date ?? Infinity));
+  for (const { release, date, oldEnough } of [
+    ...newer.filter((c) => c.oldEnough),
+    ...maturing,
+  ]) {
+    if (!oldEnough && stillWaiting(previous, release.tag, date, deps)) {
+      return { latest, assessment: previous };
+    }
+    const assessment = await assess(plugin, release.tag, deps);
+    if (assessment.status !== "incompatible") return { latest, assessment };
+  }
+  return null;
+}

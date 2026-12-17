@@ -1,0 +1,321 @@
+import {
+  afterEach,
+  describe,
+  expect,
+  mock,
+  setSystemTime,
+  test,
+} from "bun:test";
+
+mock.module("obsidian", () => {
+  class Stub {}
+  return {
+    apiVersion: "1.15.1",
+    debounce: (fn: unknown) => fn,
+    ItemView: Stub,
+    Modal: Stub,
+    Notice: Stub,
+    Platform: { isMobile: false },
+    Plugin: Stub,
+    PluginSettingTab: Stub,
+    Setting: Stub,
+    requestUrl: () => Promise.reject(new Error("no network in unit tests")),
+  };
+});
+
+const { default: AirlockPlugin } = await import("./main");
+const { normalize } = await import("./settings");
+const { RateLimitError } = await import("./github");
+
+function make() {
+  let disk: unknown = null;
+  const plugin = Object.assign(
+    new (
+      AirlockPlugin as unknown as new () => InstanceType<typeof AirlockPlugin>
+    )(),
+    {
+      loadData: () => Promise.resolve(disk),
+      saveData: (data: unknown) => {
+        disk = structuredClone(data);
+        return Promise.resolve();
+      },
+    },
+  );
+  plugin.settings = normalize(null);
+  return {
+    plugin,
+    disk: () => normalize(disk),
+    sync: (data: unknown) => {
+      disk = data;
+    },
+  };
+}
+
+describe("settings changed on disk by sync", () => {
+  test("are picked up, so the next save does not undo them", async () => {
+    const { plugin, disk, sync } = make();
+    sync({
+      mode: "require",
+      attested: { x: ["main.js"] },
+      repos: { x: "o/x" },
+    });
+    await plugin.onExternalSettingsChange();
+    await plugin.updateSettings({ notice: false });
+    expect(disk()).toMatchObject({
+      mode: "require",
+      notice: false,
+      attested: { x: ["main.js"] },
+      repos: { x: "o/x" },
+    });
+  });
+
+  test("never make this device forget an attestation it has seen", async () => {
+    const { plugin, sync } = make();
+    await plugin.updateSettings({ attested: { x: ["main.js"] } });
+    sync({ attested: { x: ["styles.css"], y: ["main.js"] } });
+    await plugin.onExternalSettingsChange();
+    expect(plugin.settings.attested).toEqual({
+      x: ["main.js", "styles.css"],
+      y: ["main.js"],
+    });
+  });
+
+  test.each([null, "garbage"])(
+    "are ignored when data.json is %p",
+    async (data) => {
+      const { plugin, sync } = make();
+      await plugin.updateSettings({ mode: "require" });
+      sync(data);
+      await plugin.onExternalSettingsChange();
+      expect(plugin.settings.mode).toBe("require");
+    },
+  );
+});
+
+function withPlugins(ids: string[]) {
+  const { plugin } = make();
+  const manifests = Object.fromEntries(
+    ids.map((id) => [id, { id, name: id, version: "1.0.0" }]),
+  );
+  const local = new Map<string, unknown>();
+  const asked: string[] = [];
+  let onReleases = (_id: string): Promise<void> => Promise.resolve();
+  Object.assign(plugin, {
+    manifest: { id: "airlock" },
+    app: {
+      plugins: { manifests },
+      loadLocalStorage: (key: string) => local.get(key) ?? null,
+      saveLocalStorage: (key: string, value: unknown) => {
+        local.set(key, value);
+      },
+      workspace: { getLeavesOfType: () => [] },
+    },
+    communityRepos: () =>
+      Promise.resolve(new Map(ids.map((id) => [id, `o/${id}`]))),
+    deps: ({ id }: { id: string }) => ({
+      releases: async () => {
+        asked.push(id);
+        await onReleases(id);
+        return [
+          {
+            tag: "2.0.0",
+            draft: false,
+            prerelease: false,
+            publishedAt: "2020-01-01",
+            notes: "",
+            assets: ["main.js", "manifest.json"].map((name) => ({
+              name,
+              url: name,
+              updatedAt: "2020-01-01",
+            })),
+          },
+        ];
+      },
+      releaseByTag: () => Promise.reject(new Error("not needed")),
+      attestedMemory: () => [],
+      now: () => Date.now(),
+      minAgeMs: 0,
+      checkAttestations: false,
+    }),
+  });
+  return {
+    plugin,
+    manifests,
+    local,
+    asked,
+    onReleases: (hook: typeof onReleases) => {
+      onReleases = hook;
+    },
+  };
+}
+
+describe("a check", () => {
+  test("does not bring back an update that was installed while it ran", async () => {
+    const w = withPlugins(["a", "b"]);
+    w.onReleases(async (id) => {
+      if (id === "b") (w.manifests.a as { version: string }).version = "2.0.0";
+    });
+    await w.plugin.check();
+    expect(w.plugin.pending.map((p) => p.id)).toEqual(["b"]);
+  });
+});
+
+describe("a check that hits GitHub's rate limit", () => {
+  const limitAt = (w: ReturnType<typeof withPlugins>, at: string) =>
+    w.onReleases(async (id) => {
+      if (id !== at) return;
+      w.plugin.github.rateLimits++;
+      throw new RateLimitError(false);
+    });
+
+  test("stops asking", async () => {
+    const w = withPlugins(["a", "b", "c"]);
+    limitAt(w, "b");
+    await w.plugin.check();
+    expect(w.asked).toEqual(["a", "b"]);
+    expect(w.plugin.errors.join()).toContain("rate limit");
+  });
+
+  test("starts from where it stopped next time", async () => {
+    const w = withPlugins(["a", "b", "c"]);
+    limitAt(w, "b");
+    await w.plugin.check();
+    w.asked.length = 0;
+    w.onReleases(() => Promise.resolve());
+    await w.plugin.check();
+    expect(w.asked).toEqual(["b", "c", "a"]);
+  });
+
+  test("keeps the previous results for the plugins it did not get to", async () => {
+    const w = withPlugins(["a", "b", "c"]);
+    await w.plugin.check();
+    const before = w.plugin.pending;
+    limitAt(w, "b");
+    await w.plugin.check();
+    expect(w.plugin.pending).toEqual(before);
+  });
+
+  test("notices a limit that an assessment turned into a retry", async () => {
+    const w = withPlugins(["a", "b", "c"]);
+    w.onReleases(async (id) => {
+      if (id === "b") w.plugin.github.rateLimits++;
+    });
+    await w.plugin.check();
+    expect(w.asked).toEqual(["a", "b"]);
+  });
+});
+
+describe("after a check was stopped by the rate limit", () => {
+  const T0 = Date.parse("2026-06-30T12:00:00Z");
+  const MINUTE = 60_000;
+  afterEach(() => {
+    setSystemTime();
+  });
+
+  async function stoppedAt(at: string) {
+    setSystemTime(new Date(T0));
+    const w = withPlugins(["a", "b", "c", "d"]);
+    await w.plugin.check();
+    let limited: string | null = at;
+    w.plugin.http = () =>
+      Promise.resolve({
+        status: 429,
+        headers: { "retry-after": "1800" },
+        body: new Uint8Array(),
+      });
+    w.onReleases(async (id) => {
+      if (id === limited) await w.plugin.github.releases(`o/${id}`);
+    });
+    w.local.set("airlock-last-check", T0 - 24 * 60 * MINUTE);
+    w.asked.length = 0;
+    await w.plugin.check();
+    w.asked.length = 0;
+    return {
+      ...w,
+      limitAt: (id: string | null) => {
+        limited = id;
+      },
+      tickAt: async (minutes: number) => {
+        setSystemTime(new Date(T0 + minutes * MINUTE));
+        w.asked.length = 0;
+        await (
+          w.plugin as unknown as { checkIfDue(): Promise<void> }
+        ).checkIfDue();
+        return [...w.asked];
+      },
+    };
+  }
+
+  test("nothing runs before the limit resets, however overdue a check is", async () => {
+    const w = await stoppedAt("c");
+    expect(await w.tickAt(29)).toEqual([]);
+  });
+
+  test("once it has reset, only the plugins that were left are checked", async () => {
+    const w = await stoppedAt("c");
+    w.limitAt(null);
+    expect(await w.tickAt(30)).toEqual(["c", "d"]);
+    expect(w.plugin.pending.map((p) => p.id).sort()).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+    ]);
+  });
+
+  test("a resume that is stopped again picks up further along", async () => {
+    const w = await stoppedAt("b");
+    w.limitAt("d");
+    expect(await w.tickAt(30)).toEqual(["b", "c", "d"]);
+    w.limitAt(null);
+    expect(await w.tickAt(61)).toEqual(["d"]);
+  });
+
+  test("once everything is checked, the normal interval applies again", async () => {
+    const w = await stoppedAt("c");
+    w.limitAt(null);
+    await w.tickAt(30);
+    expect(await w.tickAt(31)).toEqual([]);
+    expect(await w.tickAt(30 + 12 * 60)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  test("someone who has a token is not told to add one", async () => {
+    const w = await stoppedAt("c");
+    Object.assign(w.plugin, { token: () => "t" });
+    w.limitAt("c");
+    setSystemTime(new Date(T0 + 30 * MINUTE));
+    await w.plugin.check();
+    expect(w.plugin.errors.join()).toContain("once it resets");
+    expect(w.plugin.errors.join()).not.toContain("Add a token");
+  });
+
+  test("a manual check still covers every plugin", async () => {
+    const w = await stoppedAt("c");
+    w.limitAt(null);
+    setSystemTime(new Date(T0 + 30 * MINUTE));
+    await w.plugin.check();
+    expect(w.asked).toEqual(["c", "d", "a", "b"]);
+  });
+});
+
+describe("the recommendation to add a token", () => {
+  const warning = (plugins: number, token: string | null) => {
+    const w = withPlugins(Array.from({ length: plugins }, (_, i) => `p${i}`));
+    Object.assign(w.plugin, { token: () => token });
+    return w.plugin.tokenWarning();
+  };
+
+  test("is shown with more than 50 plugins and no token", () => {
+    expect(warning(51, null)).toBe(
+      "You have 51 plugins and no GitHub token. A token is strongly recommended: without one, GitHub allows 60 requests an hour, so update checks will stall and updates can be held until the limit resets.",
+    );
+  });
+
+  test.each([0, 50])("is not shown with %i plugins", (plugins) => {
+    expect(warning(plugins, null)).toBeNull();
+  });
+
+  test("is not shown once there is a token", () => {
+    expect(warning(200, "t")).toBeNull();
+  });
+});

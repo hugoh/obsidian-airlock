@@ -1,0 +1,194 @@
+import { describe, expect, test } from "bun:test";
+import type { AssetStatus } from "./policy";
+import { pluginStatus, type StatusDeps } from "./status";
+import type { Release } from "./types";
+
+const DAY = 86_400_000;
+const NOW = Date.parse("2026-06-30T00:00:00Z");
+
+const release = (tag: string, daysAgo: number): Release => {
+  const date = new Date(NOW - daysAgo * DAY).toISOString();
+  return {
+    tag,
+    draft: false,
+    prerelease: false,
+    publishedAt: date,
+    notes: "",
+    assets: ["main.js", "manifest.json"].map((name) => ({
+      name,
+      url: "u",
+      updatedAt: date,
+      digest: name === "main.js" ? tag : `${tag}/${name}`,
+    })),
+  };
+};
+
+function deps(
+  releases: Release[],
+  attestations: Record<string, AssetStatus>,
+  over: Partial<StatusDeps> = {},
+): StatusDeps {
+  return {
+    releases: async () => releases,
+    releaseByTag: async (_repo, tag) =>
+      releases.find((r) => r.tag === tag) ?? null,
+    status: async (_repo, digest) => attestations[digest] ?? "none",
+    readLocal: async () => null,
+    attestedMemory: () => [],
+    remember: async () => {},
+    now: () => NOW,
+    minAgeMs: 7 * DAY,
+    mode: "regressions",
+    checkAttestations: true,
+    ...over,
+  };
+}
+
+const plugin = { id: "demo", repo: "o/r", version: "1.0.0" };
+const old = release("1.0.0", 90);
+
+describe("pluginStatus", () => {
+  test("versions, ages and attestations of the installed and newest release", async () => {
+    const s = await pluginStatus(
+      plugin,
+      deps([release("1.2.0", 10), release("1.1.0", 30), old], {
+        "1.0.0": "valid",
+        "1.2.0": "valid",
+      }),
+    );
+    expect(s).toEqual({
+      installed: {
+        version: "1.0.0",
+        date: NOW - 90 * DAY,
+        attestation: "valid",
+      },
+      newest: { version: "1.2.0", date: NOW - 10 * DAY, attestation: "valid" },
+      policy: { state: "met", reasons: [] },
+    });
+  });
+
+  test("up to date", async () => {
+    const s = await pluginStatus(plugin, deps([old], {}));
+    expect(s.policy.state).toBe("up-to-date");
+    expect(s.newest?.version).toBe("1.0.0");
+  });
+
+  test("newest is too new", async () => {
+    const s = await pluginStatus(plugin, deps([release("1.1.0", 2), old], {}));
+    expect(s.policy.state).toBe("too-new");
+  });
+
+  test("attestation disappeared", async () => {
+    const s = await pluginStatus(
+      plugin,
+      deps([release("1.1.0", 30), old], { "1.0.0": "valid" }),
+    );
+    expect(s.policy).toEqual({
+      state: "blocked",
+      reasons: ["main.js has no attestation, but the installed version did"],
+    });
+  });
+
+  test("a blocked release stays blocked even while it is too new", async () => {
+    const s = await pluginStatus(
+      plugin,
+      deps([release("1.1.0", 1), old], { "1.1.0": "invalid" }),
+    );
+    expect(s.policy.state).toBe("blocked");
+  });
+
+  test("never attested is met, with a warning", async () => {
+    const s = await pluginStatus(plugin, deps([release("1.1.0", 30), old], {}));
+    expect(s.policy).toEqual({
+      state: "met",
+      reasons: ["main.js has no attestation"],
+    });
+  });
+
+  test("an attestation that could not be checked is not reported as met", async () => {
+    const s = await pluginStatus(
+      plugin,
+      deps([release("1.1.0", 30), old], { "1.0.0": "unknown" }),
+    );
+    expect(s.policy.state).toBe("unknown");
+  });
+
+  describe("agrees with the gate about files other than main.js", () => {
+    const next = release("1.1.0", 30);
+    next.assets.push({
+      name: "styles.css",
+      url: "u",
+      updatedAt: next.publishedAt,
+      digest: "css",
+    });
+
+    test("no token, and styles.css was attested before", async () => {
+      const s = await pluginStatus(
+        plugin,
+        deps(
+          [next, old],
+          {},
+          { checkAttestations: false, attestedMemory: () => ["styles.css"] },
+        ),
+      );
+      expect(s.policy.state).toBe("blocked");
+    });
+
+    test("the installed manifest.json was attested and the new one is not", async () => {
+      const s = await pluginStatus(
+        plugin,
+        deps([next, old], { "1.0.0/manifest.json": "valid" }),
+      );
+      expect(s.policy.state).toBe("blocked");
+    });
+
+    test("the new styles.css fails verification", async () => {
+      const s = await pluginStatus(
+        plugin,
+        deps([next, old], { css: "invalid" }),
+      );
+      expect(s.policy.state).toBe("blocked");
+    });
+  });
+
+  test("no token: nothing is looked up", async () => {
+    const s = await pluginStatus(
+      plugin,
+      deps(
+        [release("1.1.0", 30), old],
+        {},
+        {
+          checkAttestations: false,
+          status: async () => {
+            throw new Error("attestation lookup");
+          },
+        },
+      ),
+    );
+    expect(s.installed.attestation).toBe("skipped");
+    expect(s.newest?.attestation).toBe("skipped");
+  });
+
+  test("installed release is older than the first page of releases", async () => {
+    const s = await pluginStatus(
+      plugin,
+      deps([release("1.1.0", 30)], {}, { releaseByTag: async () => old }),
+    );
+    expect(s.installed.date).toBe(NOW - 90 * DAY);
+  });
+
+  test("installed version was never released, or was deleted", async () => {
+    const s = await pluginStatus(plugin, deps([release("1.1.0", 30)], {}));
+    expect(s.installed).toEqual({
+      version: "1.0.0",
+      date: null,
+      attestation: null,
+    });
+  });
+
+  test("a repo with no releases", async () => {
+    const s = await pluginStatus(plugin, deps([], {}));
+    expect(s.newest).toBeNull();
+    expect(s.policy.state).toBe("unknown");
+  });
+});

@@ -1,0 +1,6 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["scripts/*.mjs", "test/specs/**/*.ts"],
+  "project": ["src/**/*.ts", "test/**/*.{ts,mts}", "scripts/*.mjs"],
+  "ignoreDependencies": ["@wdio/spec-reporter"]
+}
