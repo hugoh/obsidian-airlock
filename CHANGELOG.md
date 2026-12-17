@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/hugoh/obsidian-airlock/compare/0.1.1...0.2.0) (2026-12-17)
+
+
+### Features
+
+* make check results clearer in settings and the review page ([#10](https://github.com/hugoh/obsidian-airlock/issues/10)) ([40897c8](https://github.com/hugoh/obsidian-airlock/commit/40897c855af66460b5c52e0b617bc5de274b0ea3))
+* show attestation failure reasons, days until ready, and clearer review buttons ([#12](https://github.com/hugoh/obsidian-airlock/issues/12)) ([37a156e](https://github.com/hugoh/obsidian-airlock/commit/37a156efda66eebecc253000004e170c84cf18b3))
+
 ## [0.1.1](https://github.com/hugoh/obsidian-airlock/compare/0.1.0...0.1.1) (2026-12-17)
 
 
