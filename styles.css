@@ -131,5 +131,11 @@
 
 .airlock-progress progress {
   flex: 1;
-  margin-inline-end: var(--size-4-2);
+  min-width: 0;
+}
+
+.airlock-progress span {
+  flex: none;
+  padding-inline-start: var(--size-4-2);
+  white-space: nowrap;
 }
