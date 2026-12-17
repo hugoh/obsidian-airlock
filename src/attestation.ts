@@ -1,8 +1,7 @@
 import type { AssetStatus } from "./policy";
 
 type Verification =
-  | { kind: "verified" | "present"; payload: Uint8Array }
-  | { kind: "rejected" };
+  { kind: "verified" | "present"; payload: Uint8Array } | { kind: "rejected" };
 
 /** Resolves to `rejected` for a bad bundle; throws if verification itself is unavailable. */
 export type Verifier = (repo: string, bundle: unknown) => Promise<Verification>;

@@ -1,12 +1,7 @@
 import { INSTALLED_FILES, type Release } from "./types";
 
 export type AssetStatus =
-  | "valid"
-  | "present"
-  | "none"
-  | "invalid"
-  | "unknown"
-  | "skipped";
+  "valid" | "present" | "none" | "invalid" | "unknown" | "skipped";
 export type AttestationMode = "regressions" | "warn" | "require";
 
 export interface Decision {
