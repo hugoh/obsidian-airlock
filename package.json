@@ -1,6 +1,6 @@
 {
   "name": "airlock",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Hold community plugin updates until they are old enough, verify their build attestations, and review the changes before installing.",
   "main": "main.js",
   "scripts": {
