@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   hk:
-    uses: hugoh/gh-workflows/.github/workflows/hk.yml@ceb93b2ed38d0534d90ed8c37d7b3cb5bee2493a # v1.43.0
+    uses: hugoh/gh-workflows/.github/workflows/hk.yml@b6de28b251bf293079c8ca2da5937070fd4e5dd7 # v1.44.0
     permissions:
       contents: read
       packages: read
@@ -35,7 +35,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: hugoh/gh-workflows/setup@ceb93b2ed38d0534d90ed8c37d7b3cb5bee2493a # v1.43.0
+      - uses: hugoh/gh-workflows/setup@b6de28b251bf293079c8ca2da5937070fd4e5dd7 # v1.44.0
         with:
           apt-packages: xvfb herbstluftwm
 
@@ -63,7 +63,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: hugoh/gh-workflows/setup@ceb93b2ed38d0534d90ed8c37d7b3cb5bee2493a # v1.43.0
+      - uses: hugoh/gh-workflows/setup@b6de28b251bf293079c8ca2da5937070fd4e5dd7 # v1.44.0
 
       - run: bun install --frozen-lockfile
 
@@ -103,7 +103,7 @@ jobs:
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
         id: release
         with:
           token: ${{ steps.app-token.outputs.token }}
@@ -118,7 +118,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: hugoh/gh-workflows/setup@ceb93b2ed38d0534d90ed8c37d7b3cb5bee2493a # v1.43.0
+      - uses: hugoh/gh-workflows/setup@b6de28b251bf293079c8ca2da5937070fd4e5dd7 # v1.44.0
 
       - name: Build
         run: |
