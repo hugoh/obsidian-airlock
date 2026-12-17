@@ -7,6 +7,7 @@ export function renderProgress(parent: HTMLElement, progress: TimedProgress) {
   bar.createEl("progress", {
     attr: { max: String(progress.total), value: String(progress.done) },
   });
+  bar.appendText(" ");
   bar.createSpan({
     text: progressLabel(progress, Date.now() - progress.startedAt),
   });
