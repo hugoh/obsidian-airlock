@@ -134,25 +134,48 @@ export async function publish(scenario: Scenario) {
 }
 
 export async function clickInSettings(label: string) {
-  const found = await browser.executeObsidian(async ({ app }, text) => {
+  const problem = await browser.executeObsidian(async ({ app }, text) => {
     const { setting, plugins } = app as any;
-    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const until = async (done: () => unknown) => {
+      for (const start = Date.now(); Date.now() - start < 10_000; ) {
+        const value = done();
+        if (value) return value;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return null;
+    };
     setting.open();
     setting.openTabById("community-plugins");
     setting.activeTab?.update?.();
-    await sleep(800);
-    const button = Array.from<HTMLElement>(
-      setting.modalEl.querySelectorAll("button, [aria-label]"),
-    ).find(
-      (el) => el.textContent === text || el.getAttribute("aria-label") === text,
-    );
-    button?.click();
-    await sleep(1500);
+    const button = (await until(() =>
+      Array.from<HTMLElement>(
+        setting.modalEl.querySelectorAll("button, [aria-label]"),
+      ).find(
+        (el) =>
+          el.textContent === text || el.getAttribute("aria-label") === text,
+      ),
+    )) as HTMLElement | null;
+    if (!button) return `No "${text}" button in the settings`;
+    const gated = plugins.installPlugin;
+    let started = 0;
+    let running = 0;
+    plugins.installPlugin = async function (...args: unknown[]) {
+      started++;
+      running++;
+      try {
+        return await gated.apply(this, args);
+      } finally {
+        running--;
+      }
+    };
+    button.click();
+    const finished = await until(() => started > 0 && running === 0);
+    plugins.installPlugin = gated;
     delete plugins.updates.demo;
     setting.close();
-    return !!button;
+    return finished ? null : `"${text}" did not run an update to completion`;
   }, label);
-  if (!found) throw new Error(`No "${label}" button in the settings`);
+  if (problem) throw new Error(problem);
 }
 
 export async function diskVersion(): Promise<string> {
