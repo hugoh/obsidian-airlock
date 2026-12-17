@@ -21,6 +21,8 @@ interface VersionStatus {
   date: number | null;
   /** null when there is no published main.js to look up. */
   attestation: AssetStatus | null;
+  /** Why the attestation could not be checked, when it could not. */
+  problem?: string;
 }
 
 export interface PluginStatus {
@@ -40,12 +42,14 @@ async function describe(
 ): Promise<VersionStatus> {
   const digest = release?.assets.find((a) => a.name === "main.js")?.digest;
   let attestation: AssetStatus | null = null;
+  const problems: string[] = [];
   if (!deps.checkAttestations) attestation = "skipped";
-  else if (digest) attestation = await deps.status(repo, digest);
+  else if (digest) attestation = await deps.status(repo, digest, problems);
   return {
     version,
     date: release ? releaseDate(release) : null,
     attestation,
+    ...(problems.length > 0 && { problem: [...new Set(problems)].join("; ") }),
   };
 }
 

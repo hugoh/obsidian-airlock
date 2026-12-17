@@ -19,7 +19,11 @@ export interface Deps {
   releases(repo: string): Promise<Release[]>;
   releaseByTag(repo: string, tag: string): Promise<Release | null>;
   download(url: string): Promise<Uint8Array>;
-  status(repo: string, sha256: string): Promise<AssetStatus>;
+  status(
+    repo: string,
+    sha256: string,
+    problems?: string[],
+  ): Promise<AssetStatus>;
   readLocal(name: string): Promise<Uint8Array | null>;
   attestedMemory(): string[];
   remember(attested: string[]): Promise<void>;

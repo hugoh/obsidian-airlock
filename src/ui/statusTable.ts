@@ -164,6 +164,9 @@ export class StatusTable {
           text: `Attestation: ${attestation}`,
           attr: { "data-status": v.attestation ?? "" },
         });
+        if (v.problem) {
+          td.createDiv({ cls: "airlock-muted", text: v.problem });
+        }
       }
       const td = tr.createEl("td");
       td.createDiv({

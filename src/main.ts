@@ -225,12 +225,13 @@ export default class AirlockPlugin extends Plugin {
       releases: (repo) => this.github.releases(repo),
       releaseByTag: (repo, tag) => this.github.releaseByTag(repo, tag),
       download: (url) => this.github.download(url),
-      status: (repo, digest) =>
+      status: (repo, digest, problems) =>
         assetStatus(
           repo,
           digest,
           (r, d) => this.github.attestations(r, d),
           this.verifier,
+          problems,
         ),
       readLocal: async (name) => {
         const path = `${dir}/${name}`;
