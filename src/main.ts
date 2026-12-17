@@ -15,9 +15,10 @@ import { dueForCheck, effective, normalize, type Settings } from "./settings";
 import { AirlockSettingTab } from "./settingsTab";
 import { sigstoreVerifier } from "./sigstore";
 import { type PluginStatus, pluginStatus } from "./status";
-import { type Progress, progressLabel } from "./progress";
+import { progressLabel } from "./progress";
 import { checkSummary } from "./summary";
 import { deviceVerifier, verificationProblem } from "./support";
+import type { TimedProgress } from "./ui/progressBar";
 import { REVIEW_VIEW, ReviewView } from "./ui/reviewView";
 
 const COMMUNITY_LIST =
@@ -51,7 +52,6 @@ export interface PendingUpdate extends Update {
   installed: string;
 }
 
-type CheckProgress = Progress & { startedAt: number };
 
 export default class AirlockPlugin extends Plugin {
   settings!: Settings;
@@ -59,8 +59,8 @@ export default class AirlockPlugin extends Plugin {
   pending: PendingUpdate[] = [];
   errors: string[] = [];
   private checked = 0;
-  progress: CheckProgress | null = null;
-  private progressListeners = new Set<(p: CheckProgress | null) => void>();
+  progress: TimedProgress | null = null;
+  private progressListeners = new Set<(p: TimedProgress | null) => void>();
   private skipped: string[] = [];
   http: Http = async (url, headers) => {
     const res = await requestUrl({ url, headers, throw: false });
@@ -568,12 +568,12 @@ export default class AirlockPlugin extends Plugin {
     this.refreshViews();
   }
 
-  onProgress(listener: (p: CheckProgress | null) => void): () => void {
+  onProgress(listener: (p: TimedProgress | null) => void): () => void {
     this.progressListeners.add(listener);
     return () => void this.progressListeners.delete(listener);
   }
 
-  private setProgress(progress: CheckProgress | null) {
+  private setProgress(progress: TimedProgress | null) {
     this.progress = progress;
     for (const listener of this.progressListeners) listener(progress);
     this.refreshViews();
