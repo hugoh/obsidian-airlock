@@ -9,6 +9,7 @@ import {
 import { type Assessment, errorMessage } from "../assess";
 import { NEW_TOKEN_URL } from "../github";
 import type AirlockPlugin from "../main";
+import { readyLabel } from "../readyLabel";
 import { compareUrl, lineKind, notesBetween, shippedDiff } from "../review";
 import { renderProgress } from "./progressBar";
 import { StatusTable } from "./statusTable";
@@ -181,20 +182,22 @@ export class ReviewView extends ItemView {
       const { version, status, reasons, readyAt } = p.assessment;
       const desc = [STATUS_LABELS[status], ...reasons];
       if (status === "too-new" && readyAt) {
-        desc.push(`Ready on ${new Date(readyAt).toLocaleDateString()}`);
+        desc.push(readyLabel(readyAt));
       }
       const row = new Setting(el)
         .setName(`${p.name}  ${p.installed} → ${version}`)
         .setDesc(desc.join(" · "))
         .addButton((b) =>
           b
-            .setButtonText("Review")
+            .setButtonText(
+              p.latest === version ? "Review" : `Review candidate (${version})`,
+            )
             .onClick(() => this.show({ id: p.id, repo: p.repo, version })),
         );
       if (p.latest !== version) {
         row.addButton((b) =>
           b
-            .setButtonText(`Review ${p.latest}`)
+            .setButtonText(`Review latest (${p.latest})`)
             .onClick(() =>
               this.show({ id: p.id, repo: p.repo, version: p.latest }),
             ),
