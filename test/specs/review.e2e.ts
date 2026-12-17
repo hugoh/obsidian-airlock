@@ -25,7 +25,11 @@ describe("The review page", () => {
   beforeEach(async () => {
     await resetDemoPlugin();
     await publish({ daysAgo: 1 });
+    await browser.executeObsidian(({ app }) =>
+      app.workspace.detachLeavesOfType("airlock-review"),
+    );
     await clickInSettings("Update");
+    await view().$(".airlock-summary").waitForExist();
   });
 
   it("opens on a held update and says why", async () => {
