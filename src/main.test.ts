@@ -101,6 +101,7 @@ function withPlugins(ids: string[]) {
   const asked: string[] = [];
   let onReleases = (_id: string): Promise<void> => Promise.resolve();
   Object.assign(plugin, {
+    checkConcurrency: 1,
     manifest: { id: "airlock" },
     app: {
       plugins: { manifests },
@@ -160,13 +161,53 @@ describe("a check", () => {
   });
 });
 
+describe("a check with several plugins at once", () => {
+  test("asks about them together", async () => {
+    const w = withPlugins(["a", "b", "c", "d"]);
+    w.plugin.checkConcurrency = 4;
+    let running = 0;
+    let peak = 0;
+    w.onReleases(async () => {
+      peak = Math.max(peak, ++running);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      running--;
+    });
+    await w.plugin.check();
+    expect(peak).toBe(4);
+  });
+
+  test("lists updates in the order of the installed plugins", async () => {
+    const w = withPlugins(["a", "b", "c"]);
+    w.plugin.checkConcurrency = 3;
+    w.onReleases(async (id) => {
+      await new Promise((resolve) => setTimeout(resolve, id === "a" ? 5 : 1));
+    });
+    await w.plugin.check();
+    expect(w.plugin.pending.map((p) => p.id)).toEqual(["a", "b", "c"]);
+  });
+
+  test("stops starting new ones at the rate limit and leaves them for later", async () => {
+    const w = withPlugins(["a", "b", "c", "d"]);
+    w.plugin.checkConcurrency = 2;
+    w.onReleases(async (id) => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      if (id !== "a") return;
+      w.plugin.github.rateLimits++;
+      throw new RateLimitError(false);
+    });
+    await w.plugin.check();
+    expect(w.asked).toEqual(["a", "b"]);
+    expect(w.local.get("airlock-unchecked")).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
 describe("a check's progress listener", () => {
-  test("hears each plugin start, then nothing is left in progress", async () => {
+  test("hears each plugin finish, then nothing is left in progress", async () => {
     const w = withPlugins(["a", "b", "c"]);
     const heard: (number | undefined)[] = [];
     w.plugin.onProgress((p) => heard.push(p?.done));
     await w.plugin.check();
-    expect(heard).toEqual([0, 1, 2, undefined]);
+    expect(heard).toEqual([0, 1, 2, 3, undefined]);
     expect(w.plugin.progress).toBeNull();
   });
 
