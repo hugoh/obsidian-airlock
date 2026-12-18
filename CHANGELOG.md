@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/hugoh/obsidian-airlock/compare/0.2.0...0.2.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **ci:** find the release PR instead of parsing release-please's output ([5994f0c](https://github.com/hugoh/obsidian-airlock/commit/5994f0c699938e56f8e11da6f9381e59140b67a0))
+* render changelogs, keep pages in sync, and address audit findings ([#13](https://github.com/hugoh/obsidian-airlock/issues/13)) ([e34def5](https://github.com/hugoh/obsidian-airlock/commit/e34def5f861601f886c47684295f29b7dc5d8669))
+
 ## [0.2.0](https://github.com/hugoh/obsidian-airlock/compare/0.1.1...0.2.0) (2026-12-17)
 
 
