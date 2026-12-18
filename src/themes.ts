@@ -7,6 +7,7 @@ import {
   sha256,
 } from "./assess";
 import { compareVersions } from "./policy";
+import { shippedDiff } from "./review";
 import { THEME } from "./types";
 
 /** A theme as Obsidian's community theme list describes it. */
@@ -137,5 +138,33 @@ async function fromDefaultBranch(
   return held(version, "blocked", reasons, files, {
     "manifest.json": await sha256(manifest),
     "theme.css": await sha256(css),
+  });
+}
+
+export interface Change {
+  name: string;
+  /** Empty when the file is unchanged; null when it could not be compared. */
+  patch: string | null;
+  problem?: string;
+}
+
+/** What installing `files` would change, against what is installed now (null if missing). */
+export function themeChanges(
+  installed: Record<string, string | null>,
+  files: Record<string, Uint8Array>,
+): Change[] {
+  return Object.entries(files).map(([name, data]) => {
+    try {
+      return {
+        name,
+        patch: shippedDiff(
+          installed[name] ?? "",
+          new TextDecoder().decode(data),
+          name.endsWith(".css") ? "css" : "text",
+        ),
+      };
+    } catch (e) {
+      return { name, patch: null, problem: errorMessage(e) };
+    }
   });
 }

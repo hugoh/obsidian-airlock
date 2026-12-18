@@ -11,7 +11,8 @@ import { NEW_TOKEN_URL } from "../github";
 import type AirlockPlugin from "../main";
 import { type NoteBlock, parseNotes, type Span } from "../notes";
 import { readyLabel } from "../readyLabel";
-import { compareUrl, lineKind, notesBetween, shippedDiff } from "../review";
+import { compareUrl, notesBetween, shippedDiff } from "../review";
+import { renderPatch } from "./patch";
 import { renderProgress } from "./progressBar";
 import { StatusTable } from "./statusTable";
 
@@ -425,16 +426,6 @@ function addExpandToggle(container: HTMLElement) {
   });
   // `toggle` does not bubble, so catch it on the way down.
   container.addEventListener("toggle", label, true);
-}
-
-function renderPatch(parent: HTMLElement, patch: string) {
-  const pre = parent.createEl("pre", { cls: "airlock-diff" });
-  for (const line of patch.split("\n")) {
-    pre.createDiv({
-      cls: `airlock-line airlock-${lineKind(line)}`,
-      text: line || " ",
-    });
-  }
 }
 
 // Built from DOM nodes, never MarkdownRenderer, which would run other plugins' code block processors on untrusted notes.

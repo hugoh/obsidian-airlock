@@ -26,7 +26,7 @@ import { sigstoreVerifier } from "./sigstore";
 import { type PluginStatus, pluginStatus } from "./status";
 import { checkSummary } from "./summary";
 import { deviceVerifier, verificationProblem } from "./support";
-import { assessTheme, type ThemeInfo } from "./themes";
+import { assessTheme, type ThemeInfo, themeChanges } from "./themes";
 import type { TimedProgress } from "./ui/progressBar";
 import { REVIEW_VIEW, ReviewView } from "./ui/reviewView";
 import { ThemeHoldModal } from "./ui/themeHoldModal";
@@ -374,7 +374,10 @@ export default class AirlockPlugin extends Plugin {
       );
       return;
     }
-    new ThemeHoldModal(this.app, info.name, assessment, async () => {
+    const changes = assessment.files
+      ? themeChanges(await this.installedTheme(info.name), assessment.files)
+      : [];
+    new ThemeHoldModal(this.app, info.name, assessment, changes, async () => {
       const again = await this.installThemeUpdate(info, version, {
         digests: assessment.digests,
         override: true,
@@ -429,6 +432,23 @@ export default class AirlockPlugin extends Plugin {
     delete css.updates[info.name];
     await css.readThemes();
     return { installed: true, assessment };
+  }
+
+  /** The installed theme's files, as text; null for a missing one. */
+  private async installedTheme(
+    name: string,
+  ): Promise<Record<string, string | null>> {
+    const adapter = this.app.vault.adapter;
+    const folder = this.customCss.getThemeFolder();
+    const read = async (path: string) =>
+      (await adapter.exists(path)) ? adapter.read(path) : null;
+    return {
+      "manifest.json": await read(`${folder}/${name}/manifest.json`),
+      "theme.css":
+        (await read(`${folder}/${name}/theme.css`)) ??
+        // An old-style theme is a single file.
+        (await read(`${folder}/${name}.css`)),
+    };
   }
 
   private vaultFiles() {

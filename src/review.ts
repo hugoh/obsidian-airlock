@@ -30,10 +30,26 @@ export function lineKind(line: string) {
   return "context";
 }
 
-/** Empty when nothing changed. Throws if the diff takes too long to compute. */
-export function shippedDiff(installed: string, candidate: string): string {
-  const pretty = (code: string) =>
-    `${beautify.js(code.replace(/\n\/\* nosourcemap \*\/$/, ""), { indent_size: 2 })}\n`;
+const FORMAT = {
+  js: (code: string) =>
+    beautify.js(code.replace(/\n\/\* nosourcemap \*\/$/, ""), {
+      indent_size: 2,
+    }),
+  css: (code: string) => beautify.css(code, { indent_size: 2 }),
+  text: (code: string) => code,
+};
+
+/**
+ * Formatted first, so that a change in minified code shows as the statement or
+ * rule that changed. Empty when nothing changed. Throws if the diff takes too
+ * long to compute.
+ */
+export function shippedDiff(
+  installed: string,
+  candidate: string,
+  format: keyof typeof FORMAT = "js",
+): string {
+  const pretty = (code: string) => `${FORMAT[format](code).trimEnd()}\n`;
   const [before, after] = [pretty(installed), pretty(candidate)];
   if (before === after) return "";
   const patch = createTwoFilesPatch(
