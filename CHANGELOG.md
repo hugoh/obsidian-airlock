@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/hugoh/obsidian-airlock/compare/0.4.0...0.5.0) (2026-12-18)
+
+
+### Features
+
+* leave out betas that Obsidian does not offer ([#28](https://github.com/hugoh/obsidian-airlock/issues/28)) ([8dc9a1e](https://github.com/hugoh/obsidian-airlock/commit/8dc9a1ef85c993b19d02060f82b5197b947ebd08))
+
 ## [0.4.0](https://github.com/hugoh/obsidian-airlock/compare/0.3.0...0.4.0) (2026-12-18)
 
 
