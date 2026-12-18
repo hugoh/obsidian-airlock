@@ -73,6 +73,7 @@ export async function baseline(
     Deps,
     "releaseByTag" | "status" | "readLocal" | "attestedMemory" | "remember"
   >,
+  problems: string[] = [],
 ) {
   const attested = new Set(deps.attestedMemory());
   let complete = true;
@@ -83,14 +84,15 @@ export async function baseline(
     let status: AssetStatus = "none";
     if (local) {
       const bytes = name === "main.js" ? asPublished(local) : local;
-      status = await deps.status(plugin.repo, await sha256(bytes));
+      status = await deps.status(plugin.repo, await sha256(bytes), problems);
     }
     if (!isAttested(status)) {
       try {
         published ??= await deps.releaseByTag(plugin.repo, plugin.version);
         const digest = published?.assets.find((a) => a.name === name)?.digest;
-        if (digest) status = await deps.status(plugin.repo, digest);
-      } catch {
+        if (digest) status = await deps.status(plugin.repo, digest, problems);
+      } catch (e) {
+        problems.push(errorMessage(e));
         status = "unknown";
       }
     }
@@ -212,14 +214,15 @@ export async function assess(
     );
   }
 
+  const problems: string[] = [];
   const attestations: Record<string, AssetStatus> = {};
   for (const [name, digest] of Object.entries(digests)) {
     attestations[name] = deps.checkAttestations
-      ? await deps.status(plugin.repo, digest)
+      ? await deps.status(plugin.repo, digest, problems)
       : "skipped";
   }
   const before = deps.checkAttestations
-    ? await baseline(plugin, deps)
+    ? await baseline(plugin, deps, problems)
     : { attested: deps.attestedMemory(), complete: true };
   let decision: Decision = decide(deps.mode, before.attested, attestations);
   if (!before.complete && decision.action !== "block") {
@@ -241,6 +244,11 @@ export async function assess(
     refusals.push(`${tag} is not newer than the installed ${plugin.version}`);
   }
   const reasons = [...refusals, ...decision.reasons];
+  if (decision.action === "retry" && problems.length > 0) {
+    reasons.push(
+      `the attestation lookup failed: ${[...new Set(problems)].join("; ")}`,
+    );
+  }
   if (tooNew) {
     reasons.unshift(
       readyAt === null
