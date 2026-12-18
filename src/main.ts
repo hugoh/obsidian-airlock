@@ -190,7 +190,7 @@ export default class AirlockPlugin extends Plugin {
       this.loaded = true;
     } catch (error) {
       new Notice(
-        `Airlock could not read its settings, so plugin updates are on hold. ${String(error)}`,
+        `Airlock could not read its settings, so plugin and theme updates are on hold. ${String(error)}`,
         0,
       );
       throw error;

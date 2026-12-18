@@ -26,7 +26,7 @@ export const NEW_TOKEN_URL = `https://github.com/settings/personal-access-tokens
   {
     name: "Airlock",
     description:
-      "Lets the Airlock plugin for Obsidian check plugin updates. No permissions needed.",
+      "Lets the Airlock plugin for Obsidian check plugin and theme updates. No permissions needed.",
     expires_in: "365",
   },
 ).toString()}`;

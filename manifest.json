@@ -3,7 +3,7 @@
   "name": "Airlock",
   "version": "0.4.0",
   "minAppVersion": "1.15.1",
-  "description": "Hold community plugin updates until they are old enough, verify their build attestations, and review the changes before installing.",
+  "description": "Hold community plugin and theme updates until they are old enough, verify their build attestations, and review the changes before installing.",
   "author": "Hugo Haas",
   "authorUrl": "https://github.com/hugoh",
   "isDesktopOnly": false

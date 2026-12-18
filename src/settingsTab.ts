@@ -205,7 +205,7 @@ export class AirlockSettingTab extends PluginSettingTab {
         heading: "Mobile",
         items: [
           {
-            name: "Allow plugin updates on mobile",
+            name: "Allow updates on mobile",
             desc: "When off, Airlock blocks plugin and theme updates on mobile. When on, they are checked like on desktop, without the shipped-code diff. Restart Obsidian on mobile after turning this on to get the review page.",
             control: { type: "toggle", key: "enableMobile" },
           },

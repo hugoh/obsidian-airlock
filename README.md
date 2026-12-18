@@ -1,6 +1,6 @@
 # Airlock
 
-Safer community plugin updates for Obsidian.
+Safer community plugin and theme updates for Obsidian.
 
 An Obsidian plugin update is new code with full access to your vault, and Obsidian installs the newest release the moment you click **Update**. Airlock sits in front of that button:
 
@@ -53,7 +53,7 @@ The same window shows what any held theme update would change. Airlock does not 
 
 By default, Airlock **blocks plugin and theme updates on mobile**: update on desktop and let your sync bring them over.
 
-Turn on **Allow plugin updates on mobile** to update from a phone or tablet. It covers themes too. Updates are then held by age and attestations are verified the same way as on desktop. There is no shipped-code diff. The GitHub token does not sync, so add it on the device too: without it, attestations are not checked there, and updates to plugins that have been attested are blocked.
+Turn on **Allow updates on mobile** to update plugins and themes from a phone or tablet. Updates are then held by age and attestations are verified the same way as on desktop. There is no shipped-code diff. The GitHub token does not sync, so add it on the device too: without it, attestations are not checked there, and updates to plugins that have been attested are blocked.
 
 ## If a device cannot verify signatures
 
