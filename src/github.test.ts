@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { GitHub, type Http, RateLimitError } from "./github";
+import {
+  GitHub,
+  type Http,
+  RateLimitError,
+  type TrunkEntry,
+  trunkEntries,
+} from "./github";
 
 function fake(
   status: number,
@@ -145,6 +151,129 @@ describe("GitHub", () => {
     test("unknown when offline", async () => {
       const http: Http = () => Promise.reject(new Error("offline"));
       expect(await gh(http).trunkVersion("o/r")).toBeNull();
+    });
+  });
+
+  describe("trunkVersion, asked again", () => {
+    const T0 = Date.parse("2026-06-30T00:00:00Z");
+    const MIN = 60_000;
+    afterEach(() => setSystemTime());
+
+    /** Answers in turn; an Error is thrown, as when offline. */
+    function scripted(
+      answers: ({ status: number; body?: unknown; etag?: string } | Error)[],
+    ) {
+      const calls: Record<string, string>[] = [];
+      const http: Http = async (_url, headers) => {
+        calls.push(headers);
+        const next = answers.shift();
+        if (!next) throw new Error("no more answers");
+        if (next instanceof Error) throw next;
+        return {
+          status: next.status,
+          headers: (next.etag ? { ETag: next.etag } : {}) as Record<
+            string,
+            string
+          >,
+          body: new TextEncoder().encode(JSON.stringify(next.body ?? "")),
+        };
+      };
+      let stored: Record<string, TrunkEntry> = {};
+      const github = new GitHub(http, () => null, {
+        load: () => stored,
+        save: (entries) => {
+          stored = entries;
+        },
+      });
+      return { github, calls, stored: () => stored };
+    }
+
+    const v = (version: string, etag = `"${version}"`) => ({
+      status: 200,
+      body: { version },
+      etag,
+    });
+
+    test("within five minutes, reuses the answer without asking", async () => {
+      setSystemTime(new Date(T0));
+      const { github, calls } = scripted([v("1.0.0")]);
+      await github.trunkVersion("o/r");
+      setSystemTime(new Date(T0 + 4 * MIN));
+      expect(await github.trunkVersion("O/R")).toBe("1.0.0");
+      expect(calls).toHaveLength(1);
+    });
+
+    test("after that, revalidates with the ETag", async () => {
+      setSystemTime(new Date(T0));
+      const { github, calls } = scripted([v("1.0.0"), { status: 304 }]);
+      await github.trunkVersion("o/r");
+      setSystemTime(new Date(T0 + 6 * MIN));
+      expect(await github.trunkVersion("o/r")).toBe("1.0.0");
+      expect(calls[1]).toEqual({ "If-None-Match": '"1.0.0"' });
+      setSystemTime(new Date(T0 + 10 * MIN));
+      expect(await github.trunkVersion("o/r")).toBe("1.0.0");
+      expect(calls).toHaveLength(2);
+    });
+
+    test("takes a new version", async () => {
+      setSystemTime(new Date(T0));
+      const { github } = scripted([v("1.0.0"), v("1.1.0")]);
+      await github.trunkVersion("o/r");
+      setSystemTime(new Date(T0 + 6 * MIN));
+      expect(await github.trunkVersion("o/r")).toBe("1.1.0");
+    });
+
+    test.each([
+      ["offline", new Error("offline")],
+      ["rate limited", { status: 429 }],
+      ["a server error", { status: 503 }],
+    ])("keeps the last answer when %s", async (_name, failure) => {
+      setSystemTime(new Date(T0));
+      const { github, calls } = scripted([v("1.0.0"), failure, v("1.1.0")]);
+      await github.trunkVersion("o/r");
+      setSystemTime(new Date(T0 + 6 * MIN));
+      expect(await github.trunkVersion("o/r")).toBe("1.0.0");
+      // A failure does not count as confirmation: the next call asks again.
+      expect(await github.trunkVersion("o/r")).toBe("1.1.0");
+      expect(calls).toHaveLength(3);
+    });
+
+    test.each([
+      ["gone", { status: 404 }],
+      ["without a version", { status: 200, body: { id: "x" } }],
+    ])("forgets it once the manifest is %s", async (_name, answer) => {
+      setSystemTime(new Date(T0));
+      const { github, stored } = scripted([v("1.0.0"), answer]);
+      await github.trunkVersion("o/r");
+      setSystemTime(new Date(T0 + 6 * MIN));
+      expect(await github.trunkVersion("o/r")).toBeNull();
+      expect(stored()).toEqual({});
+    });
+
+    test("a clock set back does not keep an answer fresh", async () => {
+      setSystemTime(new Date(T0));
+      const { github, calls } = scripted([v("1.0.0"), { status: 304 }]);
+      await github.trunkVersion("o/r");
+      setSystemTime(new Date(T0 - 60 * MIN));
+      await github.trunkVersion("o/r");
+      expect(calls).toHaveLength(2);
+    });
+  });
+
+  test("stored trunk versions are checked when loaded", () => {
+    expect(trunkEntries(null)).toEqual({});
+    expect(trunkEntries("x")).toEqual({});
+    expect(
+      trunkEntries({
+        good: { version: "1.0.0", at: 1, etag: '"e"' },
+        noEtag: { version: "1.0.0", at: 1, etag: 5 },
+        noVersion: { at: 1 },
+        badAt: { version: "1.0.0", at: "now" },
+        empty: null,
+      }),
+    ).toEqual({
+      good: { version: "1.0.0", at: 1, etag: '"e"' },
+      noEtag: { version: "1.0.0", at: 1 },
     });
   });
 

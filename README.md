@@ -35,7 +35,7 @@ Obsidian does not look at a plugin's releases to decide whether there is an upda
 
 Airlock reads the same `manifest.json` and leaves those releases out. They are not listed on the **Updates** tab and do not count towards the number of updates ready. The **Installed plugins** tab names the newest beta of each plugin, with a button to review it. Installing it from there goes through the same checks as any other update.
 
-Only the version number comes from the default branch: the files Airlock checks and installs always come from the release. If that `manifest.json` cannot be read, Airlock cannot tell betas apart, and treats every release as a regular one.
+Only the version number comes from the default branch: the files Airlock checks and installs always come from the release. Airlock reuses the version it read for five minutes, then asks again. If it cannot be read, Airlock goes on using the last version it read for that plugin. If it never read one, or the plugin no longer has that file, Airlock cannot tell betas apart, and treats every release as a regular one.
 
 ### Obsidian's Update buttons
 

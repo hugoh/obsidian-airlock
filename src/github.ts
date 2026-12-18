@@ -47,6 +47,48 @@ class HttpError extends Error {
   }
 }
 
+export interface TrunkEntry {
+  version: string;
+  etag?: string;
+  /** When GitHub last confirmed this version. */
+  at: number;
+}
+
+/** Where the last known trunk versions are kept, by lowercased repository. */
+export interface TrunkStore {
+  load(): Record<string, TrunkEntry>;
+  save(entries: Record<string, TrunkEntry>): void;
+}
+
+const TRUNK_FRESH_MS = 5 * 60_000;
+
+function memoryStore(): TrunkStore {
+  let entries: Record<string, TrunkEntry> = {};
+  return {
+    load: () => entries,
+    save: (next) => {
+      entries = next;
+    },
+  };
+}
+
+/** Keeps the well-formed entries of what was stored, and drops the rest. */
+export function trunkEntries(stored: unknown): Record<string, TrunkEntry> {
+  if (typeof stored !== "object" || stored === null) return {};
+  const entries: Record<string, TrunkEntry> = {};
+  for (const [key, value] of Object.entries(stored)) {
+    const { version, etag, at } = (value ?? {}) as Partial<TrunkEntry>;
+    if (typeof version !== "string" || !version) continue;
+    if (typeof at !== "number" || !Number.isFinite(at)) continue;
+    entries[key] = {
+      version,
+      at,
+      ...(typeof etag === "string" && etag && { etag }),
+    };
+  }
+  return entries;
+}
+
 function checkRepo(repo: string) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo))
     throw new Error(`Invalid repo: ${repo}`);
@@ -102,6 +144,7 @@ export class GitHub {
   constructor(
     private http: Http,
     private token: () => string | null,
+    private trunkStore: TrunkStore = memoryStore(),
   ) {}
 
   /** When requests with the current token may be made again; in the past if they already can. */
@@ -186,24 +229,53 @@ export class GitHub {
 
   /**
    * The version in manifest.json on the repository's default branch: the one
-   * Obsidian offers. Null when it cannot be read, so callers fall back to the
-   * releases alone. Fetched from raw.githubusercontent.com, without the token.
+   * Obsidian offers. Fetched from raw.githubusercontent.com, without the token.
+   *
+   * An answer less than TRUNK_FRESH_MS old is reused without asking, so a check
+   * and the Installed plugins tab do not both fetch it. Older ones are
+   * revalidated with their ETag. If the fetch fails, the last answer stands, so
+   * that a network error cannot turn a beta into an update. Null when there is
+   * none: callers then treat every release as a regular one.
    */
   async trunkVersion(repo: string): Promise<string | null> {
     checkRepo(repo);
-    try {
-      const res = await this.http(
-        `https://raw.githubusercontent.com/${repo}/HEAD/manifest.json`,
-        {},
-      );
-      if (res.status !== 200) return null;
-      const { version } = JSON.parse(new TextDecoder().decode(res.body)) as {
-        version?: unknown;
-      };
-      return typeof version === "string" && version ? version : null;
-    } catch {
-      return null;
+    const key = repo.toLowerCase();
+    const entries = this.trunkStore.load();
+    const known = entries[key];
+    const now = Date.now();
+    if (known && now >= known.at && now - known.at < TRUNK_FRESH_MS) {
+      return known.version;
     }
+    const remember = (entry: TrunkEntry | null) => {
+      const { [key]: _old, ...rest } = this.trunkStore.load();
+      this.trunkStore.save(entry ? { ...rest, [key]: entry } : rest);
+      return entry?.version ?? null;
+    };
+    let res: Awaited<ReturnType<Http>>;
+    try {
+      res = await this.http(
+        `https://raw.githubusercontent.com/${repo}/HEAD/manifest.json`,
+        known?.etag ? { "If-None-Match": known.etag } : {},
+      );
+    } catch {
+      return known?.version ?? null;
+    }
+    if (res.status === 304 && known) return remember({ ...known, at: now });
+    if (res.status === 404) return remember(null);
+    if (res.status !== 200) return known?.version ?? null;
+    let version: unknown;
+    try {
+      ({ version } = JSON.parse(new TextDecoder().decode(res.body)) as {
+        version?: unknown;
+      });
+    } catch {
+      return remember(null);
+    }
+    if (typeof version !== "string" || !version) return remember(null);
+    const etag = Object.entries(res.headers).find(
+      ([k]) => k.toLowerCase() === "etag",
+    )?.[1];
+    return remember({ version, at: now, ...(etag && { etag }) });
   }
 
   async releaseByTag(repo: string, tag: string): Promise<Release | null> {

@@ -9,7 +9,7 @@ import {
 } from "./assess";
 import { assetStatus, type Verifier } from "./attestation";
 import { type Approval, canInstall, installGate } from "./gate";
-import { GitHub, type Http, RateLimitError } from "./github";
+import { GitHub, type Http, RateLimitError, trunkEntries } from "./github";
 import { installAll } from "./installAll";
 import { writePluginFiles } from "./installer";
 import { restorePending } from "./pending";
@@ -95,6 +95,10 @@ export default class AirlockPlugin extends Plugin {
   github = new GitHub(
     (url, headers) => this.http(url, headers),
     () => this.token(),
+    {
+      load: () => trunkEntries(this.app.loadLocalStorage("airlock-trunk")),
+      save: (entries) => this.app.saveLocalStorage("airlock-trunk", entries),
+    },
   );
   private checking: Promise<void> | null = null;
   gateActive = false;
