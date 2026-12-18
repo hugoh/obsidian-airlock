@@ -1,5 +1,6 @@
 import { around } from "monkey-around";
 import type { Assessment } from "./assess";
+import type { ThemeInfo } from "./themes";
 
 export interface Approval {
   /** The files the user was looking at. Nothing else installs. */
@@ -30,6 +31,44 @@ interface Target {
     version: string,
     manifest: { id: string },
   ): Promise<boolean>;
+}
+
+interface ThemeTarget {
+  themes: Record<string, unknown>;
+  oldThemes: string[];
+  installTheme(info: ThemeInfo, version?: string | null): Promise<void>;
+}
+
+/**
+ * Gates updates of installed themes; fresh installs go through. Returns the
+ * uninstaller, or null if Obsidian's internals are not what we expect.
+ */
+export function installThemeGate(
+  css: ThemeTarget | undefined,
+  update: (info: ThemeInfo, version: string | null) => Promise<unknown>,
+): (() => void) | null {
+  if (
+    !css ||
+    typeof css.installTheme !== "function" ||
+    typeof css.themes !== "object" ||
+    !Array.isArray(css.oldThemes)
+  ) {
+    return null;
+  }
+  return around(css, {
+    installTheme: (stock) =>
+      async function (this: ThemeTarget, info, version) {
+        const installed =
+          Object.hasOwn(css.themes, info.name) ||
+          css.oldThemes.includes(info.name);
+        if (!installed) return stock.call(this, info, version);
+        try {
+          await update(info, version ?? null);
+        } catch (error) {
+          console.error("Airlock: theme update stopped", error);
+        }
+      },
+  });
 }
 
 /** Returns the uninstaller, or null if Obsidian's internals are not what we expect. */

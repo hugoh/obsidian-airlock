@@ -8,7 +8,7 @@ An Obsidian plugin update is new code with full access to your vault, and Obsidi
 - **Build attestations.** With a GitHub token set, Airlock verifies GitHub's [artifact attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations) with Sigstore, including that the file was built from the plugin's own repository. By default, an update is blocked if the installed version was attested and the new one isn't. A failed verification always blocks. So does an update that suddenly comes from a different repository.
 - **Review before installing.** Changelog, source diff and a diff of the shipped `main.js`, inside Obsidian. You can install a held update anyway, after confirming; the approval only applies to the exact files you reviewed.
 
-It gates Obsidian's own **Update** and **Update all** buttons.
+It gates Obsidian's own **Update** and **Update all** buttons, for plugins and for themes.
 
 ## Using it
 
@@ -41,11 +41,19 @@ Only the version number comes from the default branch: the files Airlock checks 
 
 When you click **Update** or **Update all** in Obsidian, Obsidian chooses the version, as above, and Airlock checks that exact release. If it does not pass, including if it is marked as a pre-release or has not been published yet, it is held and the review page opens. So Obsidian may list an update that Airlock holds, and Airlock may suggest an older release than the one Obsidian offers, when the newest is too new.
 
+## Themes
+
+When you update a theme from Obsidian's **Appearance** settings, Airlock checks it the same way: the release must be old enough, `theme.css` is checked for an attestation like a plugin's `main.js`, and the release's `manifest.json` must name the theme. Only the files Airlock checked are installed.
+
+Some themes have no release to check. Obsidian then installs the theme's files from its default branch, as they are at that moment. Airlock holds these updates, and shows why. You can install them anyway: Airlock then installs exactly the files it showed you, and nothing if they changed in the meantime.
+
+Airlock does not yet list theme updates on its review page or check for them in the background, and does not show what changed in a theme.
+
 ## Mobile
 
-By default, Airlock **blocks plugin updates on mobile**: update on desktop and let your sync bring them over.
+By default, Airlock **blocks plugin and theme updates on mobile**: update on desktop and let your sync bring them over.
 
-Turn on **Allow plugin updates on mobile** to update from a phone or tablet. Updates are then held by age and attestations are verified the same way as on desktop. There is no shipped-code diff. The GitHub token does not sync, so add it on the device too: without it, attestations are not checked there, and updates to plugins that have been attested are blocked.
+Turn on **Allow plugin updates on mobile** to update from a phone or tablet. It covers themes too. Updates are then held by age and attestations are verified the same way as on desktop. There is no shipped-code diff. The GitHub token does not sync, so add it on the device too: without it, attestations are not checked there, and updates to plugins that have been attested are blocked.
 
 ## If a device cannot verify signatures
 
@@ -55,19 +63,19 @@ If that fails, Airlock shows a warning in its settings and on the review page, a
 
 ## What it does not protect against
 
-- **Fresh installs** of a plugin, **themes**, and Obsidian's own updates.
+- **Fresh installs** of a plugin or a theme, CSS snippets, and Obsidian's own updates.
 - **Other ways code gets into your vault**: BRAT, Obsidian Sync, git, or copying files.
 - **Plugins that are already installed and malicious.** They run with the same privileges as Airlock and can disable it.
 - **A malicious release from a compromised repository that stays up longer than your minimum age.** An attacker who controls the repository can produce a valid attestation. Attestations say where a file was built, not that it is safe.
 - **An older file from the same plugin, shipped as a new version.** Its attestation is genuine, and attestations do not say which release a file belongs to.
 - **Anything else the plugin's repository builds.** An attestation is accepted if it comes from a workflow run in that repository, on any branch, including runs that call a reusable workflow from another repository.
 - **A wrong clock.** Release age is measured against your device's clock.
-- **Changes to Obsidian's internals.** There is no public API for gating updates, so Airlock wraps a private method. If the method is gone, Airlock warns you, but a subtler change could go unnoticed.
+- **Changes to Obsidian's internals.** There is no public API for gating updates, so Airlock wraps private methods. If one is gone, Airlock warns you, but a subtler change could go unnoticed.
 
 ## What it talks to
 
-- `api.github.com` and `github.com`: releases, files, attestations and diffs for your installed community plugins
-- `raw.githubusercontent.com`: Obsidian's community plugin list, to map plugins to repositories, and each plugin's `manifest.json` on its default branch, to tell betas apart
+- `api.github.com` and `github.com`: releases, files, attestations and diffs for your installed community plugins and themes
+- `raw.githubusercontent.com`: Obsidian's community plugin list, to map plugins to repositories, each plugin's `manifest.json` on its default branch, to tell betas apart, and the files of a theme that has no release
 - `tuf-repo-cdn.sigstore.dev`: Sigstore's trusted root
 
 Your token, if you set one, is kept in Obsidian's secret storage and only sent to `api.github.com`.

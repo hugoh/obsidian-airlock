@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Assessment } from "./assess";
-import { canInstall, installGate } from "./gate";
+import { canInstall, installGate, installThemeGate } from "./gate";
 
 const a = (status: Assessment["status"], files = true): Assessment => ({
   version: "1.1.0",
@@ -152,4 +152,72 @@ describe("installGate", () => {
       expect(installGate(manager as never, async () => true)).toBeNull();
     },
   );
+});
+
+describe("installThemeGate", () => {
+  function setup(update = async () => {}) {
+    const calls: string[] = [];
+    const css = {
+      themes: { Ink: {} } as Record<string, unknown>,
+      oldThemes: ["Old"],
+      installTheme: async (
+        info: { name: string; repo: string },
+        version?: string | null,
+      ) => {
+        calls.push(`stock ${info.name} ${String(version)}`);
+      },
+    };
+    const uninstall = installThemeGate(css, async (info, version) => {
+      calls.push(`gated ${info.name} ${String(version)}`);
+      return update();
+    });
+    return { css, calls, uninstall };
+  }
+
+  test("an update to an installed theme goes to the handler", async () => {
+    const { css, calls } = setup();
+    await css.installTheme({ name: "Ink", repo: "o/ink" }, "1.1.0");
+    expect(calls).toEqual(["gated Ink 1.1.0"]);
+  });
+
+  test("a theme without a version is passed on as null", async () => {
+    const { css, calls } = setup();
+    await css.installTheme({ name: "Ink", repo: "o/ink" });
+    expect(calls).toEqual(["gated Ink null"]);
+  });
+
+  test("an old single-file theme counts as installed", async () => {
+    const { css, calls } = setup();
+    await css.installTheme({ name: "Old", repo: "o/old" }, "1.0.0");
+    expect(calls).toEqual(["gated Old 1.0.0"]);
+  });
+
+  test("a fresh install goes to Obsidian", async () => {
+    const { css, calls } = setup();
+    await css.installTheme({ name: "New", repo: "o/new" }, "1.0.0");
+    expect(calls).toEqual(["stock New 1.0.0"]);
+  });
+
+  test("a handler that throws installs nothing", async () => {
+    const { css, calls } = setup(async () => {
+      throw new Error("boom");
+    });
+    await css.installTheme({ name: "Ink", repo: "o/ink" }, "1.1.0");
+    expect(calls).toEqual(["gated Ink 1.1.0"]);
+  });
+
+  test("uninstalling restores the stock updater", async () => {
+    const { css, calls, uninstall } = setup();
+    uninstall?.();
+    await css.installTheme({ name: "Ink", repo: "o/ink" }, "1.1.0");
+    expect(calls).toEqual(["stock Ink 1.1.0"]);
+  });
+
+  test.each([
+    undefined,
+    {},
+    { themes: {}, oldThemes: "x", installTheme: () => {} },
+  ])("reports an unexpected API shape: %p", (css) => {
+    expect(installThemeGate(css as never, async () => {})).toBeNull();
+  });
 });

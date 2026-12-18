@@ -367,6 +367,17 @@ export class GitHub {
     );
   }
 
+  /** A file on the repository's default branch, as Obsidian downloads it. Without the token. */
+  async raw(repo: string, path: string): Promise<Uint8Array> {
+    checkRepo(repo);
+    const res = await this.http(
+      `https://raw.githubusercontent.com/${repo}/HEAD/${path}`,
+      {},
+    );
+    if (res.status !== 200) throw new HttpError(res.status);
+    return res.body;
+  }
+
   async download(url: string): Promise<Uint8Array> {
     const { protocol, hostname } = new URL(url);
     if (protocol !== "https:" || hostname !== "github.com") {
