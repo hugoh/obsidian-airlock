@@ -26,11 +26,16 @@ describe("Install all ready", () => {
       airlock.changed();
       await airlock.openReview(null);
     });
-    const button = browser.$(".airlock-review").$("button=Install all ready");
-    await button.waitForExist();
-    await browser.execute(
-      (el) => (el as unknown as HTMLElement).click(),
-      await button,
+    await browser.waitUntil(
+      () =>
+        browser.execute(() => {
+          const button = Array.from(
+            document.querySelectorAll<HTMLElement>(".airlock-review button"),
+          ).find((el) => el.textContent === "Install all ready");
+          button?.click();
+          return !!button;
+        }),
+      { timeoutMsg: "the review page never offered Install all ready" },
     );
     await browser.waitUntil(async () => (await diskVersion()) === "2.0.0", {
       timeoutMsg: "the ready update was never installed",
