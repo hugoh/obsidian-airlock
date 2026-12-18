@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/hugoh/obsidian-airlock/compare/0.2.1...0.3.0) (2026-12-18)
+
+
+### Features
+
+* say why an attestation could not be checked ([#19](https://github.com/hugoh/obsidian-airlock/issues/19)) ([28924b9](https://github.com/hugoh/obsidian-airlock/commit/28924b94c7933ca8e484646ec481cac7d77b3507))
+
 ## [0.2.1](https://github.com/hugoh/obsidian-airlock/compare/0.2.0...0.2.1) (2026-12-18)
 
 
