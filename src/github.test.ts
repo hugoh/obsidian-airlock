@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { GitHub, type Http, RateLimitError } from "./github";
+import {
+  GitHub,
+  type Http,
+  RateLimitError,
+  type TrunkEntry,
+  trunkEntries,
+} from "./github";
 
 function fake(
   status: number,
@@ -122,6 +128,140 @@ describe("GitHub", () => {
     );
   });
 
+  describe("trunkVersion", () => {
+    test("reads manifest.json on the default branch, without the token", async () => {
+      const { http, calls } = fake(200, { id: "x", version: "1.2.3" });
+      expect(await gh(http, "secret").trunkVersion("o/r")).toBe("1.2.3");
+      expect(calls).toEqual([
+        {
+          url: "https://raw.githubusercontent.com/o/r/HEAD/manifest.json",
+          headers: {},
+        },
+      ]);
+    });
+
+    test.each([
+      [404, "Not Found"],
+      [200, { id: "x" }],
+      [200, ["1.2.3"]],
+    ])("unknown when it cannot be read (%p %p)", async (status, body) => {
+      expect(await gh(fake(status, body).http).trunkVersion("o/r")).toBeNull();
+    });
+
+    test("unknown when offline", async () => {
+      const http: Http = () => Promise.reject(new Error("offline"));
+      expect(await gh(http).trunkVersion("o/r")).toBeNull();
+    });
+  });
+
+  describe("trunkVersion, asked again", () => {
+    /** Answers in turn; an Error is thrown, as when offline. */
+    function scripted(
+      answers: ({ status: number; body?: unknown; etag?: string } | Error)[],
+    ) {
+      const calls: Record<string, string>[] = [];
+      const http: Http = async (_url, headers) => {
+        calls.push(headers);
+        const next = answers.shift();
+        if (!next) throw new Error("no more answers");
+        if (next instanceof Error) throw next;
+        return {
+          status: next.status,
+          headers: (next.etag ? { ETag: next.etag } : {}) as Record<
+            string,
+            string
+          >,
+          body: new TextEncoder().encode(JSON.stringify(next.body ?? "")),
+        };
+      };
+      let stored: Record<string, TrunkEntry> = {};
+      const github = new GitHub(http, () => null, {
+        load: () => stored,
+        save: (entries) => {
+          stored = entries;
+        },
+      });
+      return { github, calls, stored: () => stored };
+    }
+
+    const v = (version: string, etag = `"${version}"`) => ({
+      status: 200,
+      body: { version },
+      etag,
+    });
+
+    test("always asks, with the ETag of the last answer", async () => {
+      const { github, calls } = scripted([v("1.0.0"), { status: 304 }]);
+      await github.trunkVersion("o/r");
+      expect(await github.trunkVersion("O/R")).toBe("1.0.0");
+      expect(calls).toEqual([{}, { "If-None-Match": '"1.0.0"' }]);
+    });
+
+    test("takes a new version", async () => {
+      const { github } = scripted([v("1.0.0"), v("1.1.0")]);
+      await github.trunkVersion("o/r");
+      expect(await github.trunkVersion("o/r")).toBe("1.1.0");
+    });
+
+    test.each([
+      ["offline", new Error("offline")],
+      ["rate limited", { status: 429 }],
+      ["a server error", { status: 503 }],
+    ])("keeps the last answer when %s", async (_name, failure) => {
+      const { github } = scripted([v("1.0.0"), failure, v("1.1.0")]);
+      await github.trunkVersion("o/r");
+      expect(await github.trunkVersion("o/r")).toBe("1.0.0");
+      expect(await github.trunkVersion("o/r")).toBe("1.1.0");
+    });
+
+    test.each([
+      ["gone", { status: 404 }],
+      ["without a version", { status: 200, body: { id: "x" } }],
+    ])("forgets it once the manifest is %s", async (_name, answer) => {
+      const { github, stored } = scripted([v("1.0.0"), answer]);
+      await github.trunkVersion("o/r");
+      expect(await github.trunkVersion("o/r")).toBeNull();
+      expect(stored()).toEqual({});
+    });
+  });
+
+  test("forgets the trunk versions of repositories not kept", () => {
+    let stored: Record<string, TrunkEntry> = {
+      "o/kept": { version: "1.0.0" },
+      "o/gone": { version: "2.0.0" },
+    };
+    let saves = 0;
+    const github = new GitHub(fake(200, {}).http, () => null, {
+      load: () => stored,
+      save: (entries) => {
+        stored = entries;
+        saves++;
+      },
+    });
+    github.keepTrunkVersions(["O/Kept", "o/new"]);
+    expect(stored).toEqual({ "o/kept": { version: "1.0.0" } });
+    github.keepTrunkVersions(["o/kept"]);
+    expect(saves).toBe(1);
+  });
+
+  test("stored trunk versions are checked when loaded", () => {
+    expect(trunkEntries(null)).toEqual({});
+    expect(trunkEntries("x")).toEqual({});
+    expect(
+      trunkEntries({
+        good: { version: "1.0.0", etag: '"e"' },
+        noEtag: { version: "1.0.0", etag: 5 },
+        older: { version: "1.0.0", at: 1 },
+        noVersion: { etag: '"e"' },
+        empty: null,
+      }),
+    ).toEqual({
+      good: { version: "1.0.0", etag: '"e"' },
+      noEtag: { version: "1.0.0" },
+      older: { version: "1.0.0" },
+    });
+  });
+
   test("a missing release is null", async () => {
     const { http } = fake(404, {});
     expect(await gh(http).releaseByTag("o/r", "1.0.0")).toBeNull();
@@ -207,6 +347,91 @@ describe("GitHub", () => {
     await client.releases("o/r");
     expect(await client.releases("o/r")).toEqual([]);
     expect(seen).toEqual([undefined, '"v1"']);
+  });
+});
+
+describe("the cache of answers", () => {
+  /** Answers 200 with a body of `size` characters and ETag "url", or 304 when asked with it. */
+  function server(size = 10) {
+    const asked: { url: string; etag?: string }[] = [];
+    const http: Http = async (url, headers) => {
+      const etag = headers["If-None-Match"];
+      asked.push({ url, ...(etag && { etag }) });
+      if (etag === `"${url}"`) {
+        return {
+          status: 304,
+          headers: {} as Record<string, string>,
+          body: new Uint8Array(),
+        };
+      }
+      const body = url.includes("/compare/")
+        ? { files: [{ filename: "x".repeat(size), status: "modified" }] }
+        : [];
+      return {
+        status: 200,
+        headers: { etag: `"${url}"` },
+        body: new TextEncoder().encode(JSON.stringify(body)),
+      };
+    };
+    return { http, asked, revalidated: () => asked.filter((a) => a.etag) };
+  }
+
+  const url = (repo: string) =>
+    `https://api.github.com/repos/${repo}/releases?per_page=100`;
+
+  test("keeps what was made of the answer, shared between calls", async () => {
+    const client = gh(server().http);
+    const first = await client.releases("o/r");
+    expect(await client.releases("o/r")).toBe(first);
+  });
+
+  test("does not keep source comparisons", async () => {
+    const { http, revalidated } = server();
+    const client = gh(http);
+    await client.compare("o/r", "1.0.0", "1.1.0");
+    await client.compare("o/r", "1.0.0", "1.1.0");
+    expect(revalidated()).toEqual([]);
+  });
+
+  test("past its limit, drops the least recently used", async () => {
+    const { http, revalidated } = server();
+    const client = gh(http);
+    // An empty release list is "[]": two characters.
+    client.cacheLimit = 4;
+    await client.releases("a/r");
+    await client.releases("b/r");
+    await client.releases("a/r"); // a is now the most recent
+    await client.releases("c/r"); // so b goes
+    await client.releases("a/r");
+    await client.releases("b/r");
+    expect(revalidated().map((a) => a.url)).toEqual([url("a/r"), url("a/r")]);
+  });
+
+  test("an answer larger than the limit is not kept", async () => {
+    const { http, revalidated } = server();
+    const client = gh(http);
+    client.cacheLimit = 1;
+    await client.releases("o/r");
+    await client.releases("o/r");
+    expect(revalidated()).toEqual([]);
+  });
+
+  test("an answer that cannot be used is not kept", async () => {
+    const asked: (string | undefined)[] = [];
+    const http: Http = async (_url, headers) => {
+      asked.push(headers["If-None-Match"]);
+      return {
+        status: 200,
+        headers: { etag: '"e"' },
+        body: new TextEncoder().encode(
+          JSON.stringify({ attestations: [{ bundle: null }] }),
+        ),
+      };
+    };
+    const client = gh(http);
+    await expect(client.attestations("o/r", "aa")).rejects.toThrow();
+    await expect(client.attestations("o/r", "aa")).rejects.toThrow();
+    expect(asked).toEqual([undefined, undefined]);
   });
 });
 

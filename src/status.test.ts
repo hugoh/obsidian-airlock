@@ -32,6 +32,7 @@ function deps(
     releases: async () => releases,
     releaseByTag: async (_repo, tag) =>
       releases.find((r) => r.tag === tag) ?? null,
+    trunkVersion: async () => null,
     status: async (_repo, digest) => attestations[digest] ?? "none",
     readLocal: async () => null,
     attestedMemory: () => [],
@@ -64,8 +65,39 @@ describe("pluginStatus", () => {
         attestation: "valid",
       },
       newest: { version: "1.2.0", date: NOW - 10 * DAY, attestation: "valid" },
+      beta: null,
       policy: { state: "met", reasons: [] },
     });
+  });
+
+  test("a beta is named, not taken as the newest", async () => {
+    const s = await pluginStatus(
+      plugin,
+      deps(
+        [release("1.3.0", 10), release("1.2.0", 30), old],
+        {},
+        {
+          trunkVersion: async () => "1.2.0",
+        },
+      ),
+    );
+    expect(s.newest?.version).toBe("1.2.0");
+    expect(s.beta).toBe("1.3.0");
+  });
+
+  test("up to date, with a beta out", async () => {
+    const s = await pluginStatus(
+      plugin,
+      deps(
+        [release("1.1.0", 10), old],
+        {},
+        {
+          trunkVersion: async () => "1.0.0",
+        },
+      ),
+    );
+    expect(s.policy.state).toBe("up-to-date");
+    expect(s.beta).toBe("1.1.0");
   });
 
   test("up to date", async () => {

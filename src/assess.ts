@@ -18,6 +18,8 @@ export interface Installed {
 export interface Deps {
   releases(repo: string): Promise<Release[]>;
   releaseByTag(repo: string, tag: string): Promise<Release | null>;
+  /** The version in manifest.json on the default branch, or null if unknown. */
+  trunkVersion(repo: string): Promise<string | null>;
   download(url: string): Promise<Uint8Array>;
   status(
     repo: string,
@@ -328,11 +330,16 @@ async function selectUpdate(
   deps: Deps,
   previous: Previous | undefined,
 ): Promise<Update | null> {
+  const [releases, trunk] = await Promise.all([
+    deps.releases(plugin.repo),
+    deps.trunkVersion(plugin.repo),
+  ]);
   const newer = newerReleases(
-    await deps.releases(plugin.repo),
+    releases,
     plugin.version,
     deps.now(),
     deps.minAgeMs,
+    { trunk },
   );
   const latest = newer[0]?.release.tag;
   if (!latest) return null;

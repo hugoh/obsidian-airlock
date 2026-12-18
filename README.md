@@ -16,6 +16,31 @@ Open **Review plugin updates** from the ribbon or the command palette. Its **Ins
 
 Attestation checks need a GitHub token: add one in the settings, which show whether it works. It needs no permissions: [create one on GitHub](https://github.com/settings/personal-access-tokens/new?name=Airlock&expires_in=365). A token is strongly recommended if you have more than 50 plugins, as GitHub only allows 60 requests an hour without one. Without a token, updates are still held by age and reviewable, attestations are not checked, and updates are blocked for plugins set to **Require attestation** and for plugins Airlock has already seen attested. The token is stored per device.
 
+## Which updates show up
+
+Airlock checks the installed plugins that are in Obsidian's community directory. Plugins that are not in it, such as ones you installed by hand or with BRAT, are not checked, and the check's summary names them.
+
+For each plugin, Airlock reads the plugin's 100 most recent GitHub releases and keeps those that:
+
+- are newer than the installed version,
+- are published, not drafts or marked as pre-releases,
+- include `main.js` and `manifest.json`,
+- are not betas (see below).
+
+Of these, the **Updates** tab suggests the newest release that is old enough and works with your version of Obsidian, going by the `minAppVersion` in the release's `manifest.json`. If the newest release is too new, it suggests the newest one that is old enough, and offers to review the newest anyway. If none is old enough yet, it lists the one that will be first, as too new. A release that fails your attestation policy is listed as blocked: Airlock does not skip it for an older one.
+
+### Betas
+
+Obsidian does not look at a plugin's releases to decide whether there is an update. It reads the version in `manifest.json` on the plugin's default branch, then downloads the files of the release with that version. Plugin authors use this to publish betas: a release whose version is above the one on the default branch is never offered by Obsidian, and is installed with tools like BRAT.
+
+Airlock reads the same `manifest.json` and leaves those releases out. They are not listed on the **Updates** tab and do not count towards the number of updates ready. The **Installed plugins** tab names the newest beta of each plugin, with a button to review it. Installing it from there goes through the same checks as any other update.
+
+Only the version number comes from the default branch: the files Airlock checks and installs always come from the release. If the default branch's `manifest.json` cannot be read, Airlock goes on using the last version it read for that plugin. If it never read one, or the plugin no longer has that file, Airlock cannot tell betas apart, and treats every release as a regular one.
+
+### Obsidian's Update buttons
+
+When you click **Update** or **Update all** in Obsidian, Obsidian chooses the version, as above, and Airlock checks that exact release. If it does not pass, including if it is marked as a pre-release or has not been published yet, it is held and the review page opens. So Obsidian may list an update that Airlock holds, and Airlock may suggest an older release than the one Obsidian offers, when the newest is too new.
+
 ## Mobile
 
 By default, Airlock **blocks plugin updates on mobile**: update on desktop and let your sync bring them over.
@@ -42,7 +67,7 @@ If that fails, Airlock shows a warning in its settings and on the review page, a
 ## What it talks to
 
 - `api.github.com` and `github.com`: releases, files, attestations and diffs for your installed community plugins
-- `raw.githubusercontent.com`: Obsidian's community plugin list, to map plugins to repositories
+- `raw.githubusercontent.com`: Obsidian's community plugin list, to map plugins to repositories, and each plugin's `manifest.json` on its default branch, to tell betas apart
 - `tuf-repo-cdn.sigstore.dev`: Sigstore's trusted root
 
 Your token, if you set one, is kept in Obsidian's secret storage and only sent to `api.github.com`.

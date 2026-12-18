@@ -7,9 +7,9 @@ import {
   type Installed,
   type Update,
 } from "./assess";
-import { assetStatus, type Verifier } from "./attestation";
+import { assetStatus, rememberValid, type Verifier } from "./attestation";
 import { type Approval, canInstall, installGate } from "./gate";
-import { GitHub, type Http, RateLimitError } from "./github";
+import { GitHub, type Http, RateLimitError, trunkEntries } from "./github";
 import { installAll } from "./installAll";
 import { writePluginFiles } from "./installer";
 import { restorePending } from "./pending";
@@ -95,6 +95,19 @@ export default class AirlockPlugin extends Plugin {
   github = new GitHub(
     (url, headers) => this.http(url, headers),
     () => this.token(),
+    {
+      load: () => trunkEntries(this.app.loadLocalStorage("airlock-trunk")),
+      save: (entries) => this.app.saveLocalStorage("airlock-trunk", entries),
+    },
+  );
+  private attestationStatus = rememberValid((repo, digest, problems) =>
+    assetStatus(
+      repo,
+      digest,
+      (r, d) => this.github.attestations(r, d),
+      this.verifier,
+      problems,
+    ),
   );
   private checking: Promise<void> | null = null;
   gateActive = false;
@@ -229,15 +242,9 @@ export default class AirlockPlugin extends Plugin {
     return {
       releases: (repo) => this.github.releases(repo),
       releaseByTag: (repo, tag) => this.github.releaseByTag(repo, tag),
+      trunkVersion: (repo) => this.github.trunkVersion(repo),
       download: (url) => this.github.download(url),
-      status: (repo, digest, problems) =>
-        assetStatus(
-          repo,
-          digest,
-          (r, d) => this.github.attestations(r, d),
-          this.verifier,
-          problems,
-        ),
+      status: this.attestationStatus,
       readLocal: async (name) => {
         const path = `${dir}/${name}`;
         return dir && (await adapter.exists(path))
@@ -592,6 +599,13 @@ export default class AirlockPlugin extends Plugin {
               };
         },
         () => this.github.rateLimits > limitsBefore,
+      );
+      // Plugins that are no longer installed, or no longer in the directory.
+      this.github.keepTrunkVersions(
+        Object.keys(this.manager.manifests).flatMap((id) => {
+          const repo = repos.get(id);
+          return repo ? [repo] : [];
+        }),
       );
       const unchecked: string[] = [];
       for (const [i, manifest] of manifests.entries()) {

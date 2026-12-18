@@ -56,6 +56,7 @@ async function world(published: Record<string, Published>) {
     releases: async () => releases,
     releaseByTag: async (_repo, tag) =>
       releases.find((r) => r.tag === tag) ?? null,
+    trunkVersion: async () => null,
     download: async (url) => bodies.get(url) as Uint8Array,
     status: async (_repo, digest) => status.get(digest) ?? "none",
     readLocal: async (name) => local.get(name) ?? null,
@@ -346,6 +347,26 @@ describe("findUpdate", () => {
     const u = await findUpdate(plugin, deps);
     expect(u?.latest).toBe("1.5.0");
     expect(u?.assessment.version).toBe("1.4.0");
+  });
+
+  test("leaves out betas: releases above the version on the default branch", async () => {
+    const { deps } = await world({
+      "1.5.0": { daysAgo: 20, files: js },
+      "1.4.0": { daysAgo: 30, files: js },
+    });
+    const u = await findUpdate(plugin, {
+      ...deps,
+      trunkVersion: async () => "1.4.0",
+    });
+    expect(u?.latest).toBe("1.4.0");
+    expect(u?.assessment.version).toBe("1.4.0");
+  });
+
+  test("nothing to offer when every newer release is a beta", async () => {
+    const { deps } = await world({ "1.5.0": { daysAgo: 20, files: js } });
+    expect(
+      await findUpdate(plugin, { ...deps, trunkVersion: async () => "1.0.0" }),
+    ).toBeNull();
   });
 
   test("steps over releases that need a newer Obsidian", async () => {
