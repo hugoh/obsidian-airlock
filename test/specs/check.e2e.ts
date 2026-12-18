@@ -1,12 +1,9 @@
 import { browser } from "@wdio/globals";
 import { describe, it } from "mocha";
+import { startupCheckDone } from "./helpers";
 
 async function runCommandWith(status: number) {
-  await browser.waitUntil(() =>
-    browser.executeObsidian(
-      ({ app }) => !(app as any).plugins.plugins.airlock.checking,
-    ),
-  );
+  await startupCheckDone();
   await browser.executeObsidian(({ app }, code) => {
     const airlock = (app as any).plugins.plugins.airlock;
     for (const el of Array.from(document.querySelectorAll(".notice")))
