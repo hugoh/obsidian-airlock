@@ -13,7 +13,19 @@ export async function setAirlockEnabled(enabled: boolean) {
   }, enabled);
 }
 
+/** The startup check uses the real network and replaces the pending updates when it ends. */
+export async function startupCheckDone() {
+  await browser.waitUntil(
+    () =>
+      browser.executeObsidian(
+        ({ app }) => !(app as any).plugins.plugins.airlock.checking,
+      ),
+    { timeout: 30_000, timeoutMsg: "the startup check never finished" },
+  );
+}
+
 export async function resetDemoPlugin() {
+  await startupCheckDone();
   await browser.executeObsidian(async ({ app }) => {
     const plugins = (app as any).plugins;
     const adapter = app.vault.adapter;
@@ -94,6 +106,8 @@ export async function publish(scenario: Scenario) {
       body: enc(JSON.stringify(value)),
     });
     airlock.github.cache.clear();
+    // A real rate limit hit at startup would otherwise block the fake GitHub.
+    airlock.github.cooldowns.clear();
     airlock.http = async (url: string) => {
       if (url.startsWith(base)) {
         return {
