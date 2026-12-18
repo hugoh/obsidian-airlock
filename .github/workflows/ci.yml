@@ -110,34 +110,12 @@ jobs:
   release-please:
     needs: ci-gate
     if: github.event_name == 'push'
-    concurrency:
-      group: release
-      cancel-in-progress: false
-    timeout-minutes: 10
-    runs-on: ubuntu-latest
     permissions: {}
-    outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
-    steps:
-      # An app token, not GITHUB_TOKEN, so the release PR triggers the required CI checks.
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        id: app-token
-        with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          permission-contents: write
-          permission-pull-requests: write
-      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
-        id: release
-        with:
-          token: ${{ steps.app-token.outputs.token }}
-      - name: Auto-merge the release PR once its checks pass
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json number,headRefName --jq '[.[] | select(.headRefName | startswith("release-please--"))][0].number // empty')
-          [ -z "$pr" ] || gh pr merge "$pr" --auto --squash --repo "$GITHUB_REPOSITORY"
+    uses: hugoh/gh-workflows/.github/workflows/release-please.yml@5d67a675e00bfbfef49625160aac361849a554e3 # v1.45.0
+    with:
+      client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
   publish:
     needs: release-please
