@@ -40,15 +40,6 @@
   user-select: text;
 }
 
-.airlock-hold {
-  width: min(900px, 90vw);
-}
-
-.airlock-hold .airlock-diff {
-  max-height: 50vh;
-  overflow-y: auto;
-}
-
 .airlock-line {
   white-space: pre;
 }

@@ -4,8 +4,15 @@ import {
   type Installed,
   repoChangeReason,
 } from "./assess";
-import { type AssetStatus, decide, newerReleases, releaseDate } from "./policy";
-import { INSTALLED_FILES, type Release } from "./types";
+import {
+  type AssetStatus,
+  compareVersions,
+  decide,
+  newerReleases,
+  releaseDate,
+} from "./policy";
+import { NO_RELEASE } from "./themes";
+import { type Kind, PLUGIN, type Release, THEME } from "./types";
 
 export type StatusDeps = Pick<
   Deps,
@@ -26,7 +33,7 @@ export type StatusDeps = Pick<
 interface VersionStatus {
   version: string;
   date: number | null;
-  /** null when there is no published main.js to look up. */
+  /** null when there is no published main.js (theme.css for a theme) to look up. */
   attestation: AssetStatus | null;
   /** Why the attestation could not be checked, when it could not. */
   problem?: string;
@@ -48,15 +55,16 @@ async function describe(
   version: string,
   release: Release | null,
   deps: StatusDeps,
+  kind: Kind,
 ): Promise<VersionStatus> {
-  const digest = release?.assets.find((a) => a.name === "main.js")?.digest;
+  const digest = release?.assets.find((a) => a.name === kind.primary)?.digest;
   let attestation: AssetStatus | null = null;
   const problems: string[] = [];
   if (!deps.checkAttestations) attestation = "skipped";
   else if (digest) attestation = await deps.status(repo, digest, problems);
   return {
     version,
-    date: release ? releaseDate(release) : null,
+    date: release ? releaseDate(release, kind.files) : null,
     attestation,
     ...(problems.length > 0 && { problem: [...new Set(problems)].join("; ") }),
   };
@@ -66,6 +74,7 @@ export async function pluginStatus(
   plugin: Installed,
   deps: StatusDeps,
 ): Promise<PluginStatus> {
+  const kind = plugin.kind ?? PLUGIN;
   const [releases, trunk] = await Promise.all([
     deps.releases(plugin.repo),
     deps.trunkVersion(plugin.repo),
@@ -78,6 +87,7 @@ export async function pluginStatus(
     plugin.version,
     installedRelease,
     deps,
+    kind,
   );
 
   const newer = newerReleases(
@@ -85,15 +95,29 @@ export async function pluginStatus(
     plugin.version,
     deps.now(),
     deps.minAgeMs,
-    { trunk },
+    { trunk, kind },
   );
   const beta =
     newerReleases(releases, plugin.version, deps.now(), deps.minAgeMs, {
       trunk,
       betas: true,
+      kind,
     })[0]?.release.tag ?? null;
   const candidate = newer[0];
   if (!candidate) {
+    // Obsidian installs a theme from its default branch when no release matches.
+    if (
+      kind === THEME &&
+      trunk !== null &&
+      compareVersions(trunk, plugin.version) > 0
+    ) {
+      return {
+        installed,
+        newest: { version: trunk, date: null, attestation: null },
+        beta,
+        policy: { state: "blocked", reasons: [NO_RELEASE] },
+      };
+    }
     const published = releases.some((r) => !r.draft && !r.prerelease);
     return published
       ? {
@@ -115,6 +139,7 @@ export async function pluginStatus(
     candidate.release.tag,
     candidate.release,
     deps,
+    kind,
   );
   const moved = repoChangeReason(plugin.repo, await deps.pinRepo(plugin.repo));
   if (moved) {
@@ -127,9 +152,10 @@ export async function pluginStatus(
   }
   const assets: Record<string, AssetStatus> = {};
   for (const { name, digest } of candidate.release.assets) {
-    if (!INSTALLED_FILES.includes(name)) continue;
+    if (!kind.files.includes(name)) continue;
     if (!deps.checkAttestations) assets[name] = "skipped";
-    else if (name === "main.js") assets[name] = newest.attestation ?? "unknown";
+    else if (name === kind.primary)
+      assets[name] = newest.attestation ?? "unknown";
     else
       assets[name] = digest
         ? await deps.status(plugin.repo, digest)
@@ -138,7 +164,7 @@ export async function pluginStatus(
   const before = deps.checkAttestations
     ? await baseline(plugin, deps)
     : { attested: deps.attestedMemory(), complete: true };
-  const decision = decide(deps.mode, before.attested, assets);
+  const decision = decide(deps.mode, before.attested, assets, kind.primary);
   if (!before.complete && decision.action !== "block") {
     return {
       installed,

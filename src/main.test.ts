@@ -174,6 +174,63 @@ describe("a check", () => {
   });
 });
 
+describe("a check with a theme installed", () => {
+  function withTheme() {
+    const w = withPlugins(["a"]);
+    const css = { themes: { Ink: { version: "1.0.0" } }, oldThemes: [] };
+    let themes: () => Promise<Map<string, unknown>> = async () =>
+      new Map([["Ink", { name: "Ink", repo: "o/ink" }]]);
+    Object.assign(w.plugin.app, { customCss: css });
+    Object.assign(w.plugin, {
+      communityThemes: () => themes(),
+      themeDeps: () => ({
+        releases: async () => [],
+        releaseByTag: async () => null,
+        trunkVersion: async () => "1.1.0",
+        attestedMemory: () => [],
+        now: () => Date.now(),
+        minAgeMs: 0,
+        checkAttestations: false,
+      }),
+    });
+    return {
+      ...w,
+      css,
+      themesFail: () => {
+        themes = () => Promise.reject(new Error("no theme list"));
+      },
+    };
+  }
+
+  test("lists its update with the plugins', held when it has no release", async () => {
+    const w = withTheme();
+    await w.plugin.check();
+    expect(w.plugin.pending.map((p) => [p.id, p.theme])).toEqual([
+      ["a", undefined],
+      ["Ink", true],
+    ]);
+    expect(w.plugin.pending[1]?.assessment.status).toBe("blocked");
+  });
+
+  test("without the theme list, keeps the theme's previous result and says why", async () => {
+    const w = withTheme();
+    await w.plugin.check();
+    w.themesFail();
+    await w.plugin.check();
+    expect(w.plugin.pending.map((p) => p.id).sort()).toEqual(["Ink", "a"]);
+    expect(w.plugin.errors.join()).toContain("no theme list");
+  });
+
+  test("drops the theme's update once another version is installed", async () => {
+    const w = withTheme();
+    await w.plugin.check();
+    w.css.themes.Ink.version = "1.1.0";
+    w.themesFail();
+    await w.plugin.check();
+    expect(w.plugin.pending.map((p) => p.id)).toEqual(["a"]);
+  });
+});
+
 describe("a check with several plugins at once", () => {
   test("asks about them together", async () => {
     const w = withPlugins(["a", "b", "c", "d"]);
@@ -446,6 +503,8 @@ describe("a theme update without a release", () => {
     Object.assign(plugin, {
       app: {
         customCss: css,
+        saveLocalStorage: () => {},
+        workspace: { getLeavesOfType: () => [] },
         vault: {
           adapter: {
             exists: async (path: string) =>
@@ -507,5 +566,97 @@ describe("a theme update without a release", () => {
     });
     expect(approved.installed).toBe(false);
     expect(dec(fs.get("themes/Ink/theme.css"))).toBe("old{}");
+  });
+});
+
+describe("updates the gate holds back", () => {
+  globalThis.window ??= globalThis as unknown as Window & typeof globalThis;
+  const shown = () => new Promise((resolve) => setTimeout(resolve, 350));
+  function gate() {
+    const { plugin } = make();
+    const opened: unknown[] = [];
+    Object.assign(plugin, {
+      app: {
+        setting: { close: () => {} },
+        saveLocalStorage: () => {},
+        workspace: { getLeavesOfType: () => [] },
+      },
+      openReview: async (target: unknown) => {
+        opened.push(target);
+      },
+    });
+    const held = plugin as unknown as {
+      hold(update: unknown): void;
+      onHeld(target: unknown): void;
+      gated(run: () => Promise<void>): Promise<void>;
+    };
+    return { plugin, held, opened };
+  }
+  const assessment = (version: string) => ({
+    version,
+    status: "too-new" as const,
+    reasons: ["too new"],
+    readyAt: null,
+    attestations: {},
+    digests: {},
+  });
+  const ink = (version: string) => ({
+    id: "Ink",
+    name: "Ink",
+    repo: "o/ink",
+    installed: "1.0.0",
+    latest: version,
+    assessment: { ...assessment(version), files: {} },
+    theme: true,
+  });
+
+  test("are listed, without the files that were downloaded", () => {
+    const { plugin, held } = gate();
+    held.hold(ink("1.1.0"));
+    expect(plugin.pending).toHaveLength(1);
+    expect(plugin.pending[0]?.assessment).toEqual(assessment("1.1.0"));
+  });
+
+  test("replace the listed result for the same version, not another one", () => {
+    const { plugin, held } = gate();
+    held.hold({ ...ink("1.1.0"), latest: "1.2.0" });
+    held.hold(ink("1.1.0"));
+    expect(plugin.pending.map((p) => p.latest)).toEqual(["1.2.0"]);
+    held.hold(ink("1.2.0"));
+    expect(plugin.pending.map((p) => p.assessment.version)).toEqual(["1.1.0"]);
+  });
+
+  test("open the review page of the one update held", async () => {
+    const { held, opened } = gate();
+    await held.gated(async () => {
+      held.onHeld({ id: "a", repo: "o/a", version: "2.0.0" });
+    });
+    await shown();
+    expect(opened).toEqual([{ id: "a", repo: "o/a", version: "2.0.0" }]);
+  });
+
+  test("open the list once, when Update all holds several", async () => {
+    const { held, opened } = gate();
+    for (const id of ["a", "b"]) {
+      await held.gated(async () => {
+        held.onHeld({ id, repo: `o/${id}`, version: "2.0.0" });
+      });
+    }
+    await shown();
+    expect(opened).toEqual([null]);
+  });
+
+  test("open each review page when updated one at a time", async () => {
+    const { held, opened } = gate();
+    for (const id of ["a", "b"]) {
+      await held.gated(async () => {
+        held.onHeld({ id, repo: `o/${id}`, version: "2.0.0" });
+      });
+      await shown();
+    }
+    expect(opened).toEqual([
+      { id: "a", repo: "o/a", version: "2.0.0" },
+      { id: "b", repo: "o/b", version: "2.0.0" },
+    ]);
   });
 });

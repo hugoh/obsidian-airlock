@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { AssetStatus } from "./policy";
 import { pluginStatus, type StatusDeps } from "./status";
-import type { Release } from "./types";
+import { NO_RELEASE } from "./themes";
+import { type Release, THEME } from "./types";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-06-30T00:00:00Z");
@@ -258,5 +259,53 @@ describe("pluginStatus, for a plugin that used to update from another repository
     );
     expect(s.policy.state).toBe("blocked");
     expect(s.policy.reasons.join(" ")).toContain("original/demo");
+  });
+});
+
+describe("pluginStatus, for a theme", () => {
+  const themeRelease = (tag: string, daysAgo: number): Release => {
+    const r = release(tag, daysAgo);
+    return {
+      ...r,
+      assets: ["manifest.json", "theme.css"].map((name) => ({
+        name,
+        url: "u",
+        updatedAt: r.publishedAt,
+        digest: name === "theme.css" ? tag : `${tag}/${name}`,
+      })),
+    };
+  };
+  const theme = { id: "Ink", repo: "o/ink", version: "1.0.0", kind: THEME };
+
+  test("looks at theme.css", async () => {
+    const s = await pluginStatus(
+      theme,
+      deps([themeRelease("1.0.0", 90), themeRelease("1.1.0", 30)], {
+        "1.0.0": "valid",
+        "1.1.0": "valid",
+      }),
+    );
+    expect(s.newest?.version).toBe("1.1.0");
+    expect(s.newest?.attestation).toBe("valid");
+    expect(s.policy.state).toBe("met");
+  });
+
+  test("a newer version on the default branch without a release is blocked", async () => {
+    const s = await pluginStatus(
+      theme,
+      deps(
+        [themeRelease("1.0.0", 90)],
+        {},
+        {
+          trunkVersion: async () => "1.2.0",
+        },
+      ),
+    );
+    expect(s.newest).toEqual({
+      version: "1.2.0",
+      date: null,
+      attestation: null,
+    });
+    expect(s.policy).toEqual({ state: "blocked", reasons: [NO_RELEASE] });
   });
 });

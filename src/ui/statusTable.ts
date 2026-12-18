@@ -4,7 +4,19 @@ import type AirlockPlugin from "../main";
 import type { AssetStatus } from "../policy";
 import { runPool } from "../pool";
 import type { PluginStatus } from "../status";
+import type { ThemeInfo } from "../themes";
 import { renderProgress, type TimedProgress } from "./progressBar";
+import type { Target } from "./reviewView";
+
+/** A row of the table: an installed plugin, or an installed theme. */
+interface Entry {
+  /** A plugin's id, or a theme's name. */
+  id: string;
+  name: string;
+  version: string;
+  theme: boolean;
+  row: Row;
+}
 
 type Row =
   | { kind: "loading" }
@@ -37,7 +49,8 @@ function age(date: number | null): string {
 }
 
 export class StatusTable {
-  private rows = new Map<string, { version: string; row: Row }>();
+  /** By plugin id, or `theme:` and a theme's name. */
+  private rows = new Map<string, Entry>();
   private run = 0;
   private loadedVersion = -1;
   private container: HTMLElement | null = null;
@@ -45,44 +58,67 @@ export class StatusTable {
 
   constructor(
     private plugin: AirlockPlugin,
-    private review: (target: {
-      id: string;
-      repo: string;
-      version: string;
-    }) => void,
+    private review: (target: Target) => void,
   ) {}
+
+  /** What is installed now, keyed as `rows` is. */
+  private installed(): Map<string, Omit<Entry, "row">> {
+    const entries = new Map<string, Omit<Entry, "row">>();
+    const manifests = this.plugin.manager.manifests;
+    for (const id of this.plugin.installedIds()) {
+      const m = manifests[id];
+      if (m) {
+        entries.set(id, { id, name: m.name, version: m.version, theme: false });
+      }
+    }
+    for (const { name, version } of this.plugin.installedThemes()) {
+      entries.set(`theme:${name}`, { id: name, name, version, theme: true });
+    }
+    return entries;
+  }
 
   render(container: HTMLElement) {
     this.container = container;
-    const manifests = this.plugin.manager.manifests;
+    const installed = this.installed();
     const stale =
       this.loadedVersion !== this.plugin.resultsVersion ||
-      this.plugin
-        .installedIds()
-        .some((id) => this.rows.get(id)?.version !== manifests[id]?.version);
-    if (stale) void this.load();
+      installed.size !== this.rows.size ||
+      [...installed].some(
+        ([key, entry]) => this.rows.get(key)?.version !== entry.version,
+      );
+    if (stale) void this.load(installed);
     else this.draw();
   }
 
-  private async load() {
+  private async load(installed: Map<string, Omit<Entry, "row">>) {
     const run = ++this.run;
     this.loadedVersion = this.plugin.resultsVersion;
-    const manifests = this.plugin.manager.manifests;
-    const ids = this.plugin.installedIds();
     this.rows = new Map(
-      ids.map((id) => [
-        id,
-        { version: manifests[id]?.version ?? "", row: { kind: "loading" } },
+      [...installed].map(([key, entry]) => [
+        key,
+        { ...entry, row: { kind: "loading" } },
       ]),
     );
+    const keys = [...this.rows.keys()];
     const startedAt = Date.now();
-    this.progress = ids.length
-      ? { done: 0, total: ids.length, startedAt }
+    this.progress = keys.length
+      ? { done: 0, total: keys.length, startedAt }
       : null;
     this.draw();
+    const hasThemes = [...this.rows.values()].some((e) => e.theme);
     let repos: Map<string, string>;
+    let themes: Map<string, ThemeInfo> | Error;
     try {
-      repos = await this.plugin.communityRepos();
+      [repos, themes] = await Promise.all([
+        this.plugin.communityRepos(),
+        hasThemes
+          ? this.plugin
+              .communityThemes()
+              .catch((e: unknown) =>
+                e instanceof Error ? e : new Error(String(e)),
+              )
+          : new Map<string, ThemeInfo>(),
+      ]);
     } catch (e) {
       for (const entry of this.rows.values()) {
         entry.row = { kind: "error", message: String(e) };
@@ -93,30 +129,38 @@ export class StatusTable {
     }
     let done = 0;
     await runPool(
-      ids,
+      keys,
       this.plugin.checkConcurrency,
-      async (id) => {
-        const entry = this.rows.get(id);
-        const repo = repos.get(id);
+      async (key) => {
+        const entry = this.rows.get(key);
         if (!entry) return;
         let row: Row;
-        if (!repo) {
-          row = { kind: "not-listed" };
+        if (entry.theme && themes instanceof Error) {
+          row = { kind: "error", message: themes.message };
         } else {
-          try {
-            row = {
-              kind: "ok",
-              repo,
-              status: await this.plugin.statusOf(id, repo),
-            };
-          } catch (e) {
-            row = { kind: "error", message: errorMessage(e) };
+          const repo = entry.theme
+            ? (themes as Map<string, ThemeInfo>).get(entry.id)?.repo
+            : repos.get(entry.id);
+          if (!repo) {
+            row = { kind: "not-listed" };
+          } else {
+            try {
+              row = {
+                kind: "ok",
+                repo,
+                status: entry.theme
+                  ? await this.plugin.themeStatusOf(entry.id, repo)
+                  : await this.plugin.statusOf(entry.id, repo),
+              };
+            } catch (e) {
+              row = { kind: "error", message: errorMessage(e) };
+            }
           }
         }
         if (run !== this.run) return;
         entry.row = row;
         this.progress =
-          ++done < ids.length ? { done, total: ids.length, startedAt } : null;
+          ++done < keys.length ? { done, total: keys.length, startedAt } : null;
         this.draw();
       },
       () => run !== this.run,
@@ -129,7 +173,7 @@ export class StatusTable {
     el.empty();
     new Setting(el)
       .setDesc(
-        "Attestations are for main.js as published in each release. Policy is whether the files of the newest version pass your minimum age and attestation settings.",
+        "Attestations are for main.js, or theme.css for a theme, as published in each release. Policy is whether the files of the newest version pass your minimum age and attestation settings.",
       )
       .addButton((b) =>
         b
@@ -138,18 +182,33 @@ export class StatusTable {
           .onClick(() => void this.plugin.checkWithFeedback()),
       );
     if (this.progress) renderProgress(el, this.progress);
+    const entries = [...this.rows.values()];
+    const themes = entries.filter((e) => e.theme);
+    this.table(
+      el,
+      "Plugin",
+      entries.filter((e) => !e.theme),
+    );
+    if (themes.length) {
+      new Setting(el).setName("Themes").setHeading();
+      this.table(el, "Theme", themes);
+    }
+  }
+
+  private table(el: HTMLElement, what: string, entries: Entry[]) {
     const table = el
       .createDiv({ cls: "airlock-status-scroll" })
       .createEl("table", { cls: "airlock-status" });
     const head = table.createEl("thead").createEl("tr");
-    for (const label of ["Plugin", "Installed", "Newest", "Policy"]) {
+    for (const label of [what, "Installed", "Newest", "Policy"]) {
       head.createEl("th", { text: label });
     }
     const body = table.createEl("tbody");
-    const manifests = this.plugin.manager.manifests;
-    for (const [id, { version, row }] of this.rows) {
-      const tr = body.createEl("tr", { attr: { "data-plugin": id } });
-      tr.createEl("td", { text: manifests[id]?.name ?? id });
+    for (const { id, name, version, theme, row } of entries) {
+      const tr = body.createEl("tr", {
+        attr: theme ? { "data-theme": id } : { "data-plugin": id },
+      });
+      tr.createEl("td", { text: name });
       if (row.kind !== "ok") {
         tr.createEl("td", { text: version });
         tr.createEl("td", {
@@ -175,7 +234,7 @@ export class StatusTable {
         td.createDiv({ text: `${v.version} · ${age(v.date)}` });
         const attestation = v.attestation
           ? ATTESTATION[v.attestation]
-          : "no published main.js";
+          : `no published ${theme ? "theme.css" : "main.js"}`;
         td.createDiv({
           cls: "airlock-attestation",
           text: `Attestation: ${attestation}`,
@@ -199,11 +258,12 @@ export class StatusTable {
           cls: "airlock-muted airlock-beta",
           text: `Beta ${beta}: published, but not offered by Obsidian. `,
         });
+        const target: Target = theme
+          ? { theme: { name: id, repo: row.repo }, version: beta }
+          : { id, repo: row.repo, version: beta };
         note
           .createEl("button", { text: "Review" })
-          .addEventListener("click", () =>
-            this.review({ id, repo: row.repo, version: beta }),
-          );
+          .addEventListener("click", () => this.review(target));
       }
     }
   }

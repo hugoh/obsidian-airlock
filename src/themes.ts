@@ -3,8 +3,10 @@ import {
   assess,
   type Deps,
   errorMessage,
+  findUpdate,
   repoChangeReason,
   sha256,
+  type Update,
 } from "./assess";
 import { compareVersions } from "./policy";
 import { shippedDiff } from "./review";
@@ -60,6 +62,38 @@ export async function assessTheme(
     if (hasManifest) return assess(theme, version, deps);
   }
   return fromDefaultBranch(info, version, deps);
+}
+
+/**
+ * The update a background check offers for an installed theme: the newest
+ * release Obsidian would offer, as for a plugin, or else the version on the
+ * default branch, which Obsidian would install from there. That one is held
+ * without downloading anything: reviewing it downloads and shows its files.
+ */
+export async function findThemeUpdate(
+  installed: { name: string; repo: string; version: string },
+  deps: Deps,
+  previous?: Omit<Assessment, "files">,
+): Promise<Update | null> {
+  // Asked once each: the release list and the default branch decide both cases.
+  const releases = deps.releases(installed.repo);
+  const trunkVersion = deps.trunkVersion(installed.repo);
+  const asked = {
+    ...deps,
+    releases: () => releases,
+    trunkVersion: () => trunkVersion,
+  };
+  const theme = { ...installed, id: installed.name, kind: THEME };
+  const update = await findUpdate(theme, asked, previous);
+  if (update) return update;
+  const trunk = await trunkVersion;
+  if (trunk === null || compareVersions(trunk, installed.version) <= 0) {
+    return null;
+  }
+  // A release Obsidian would install was found too old for this Obsidian.
+  const release = (await releases).find((r) => r.tag === trunk);
+  if (release?.assets.some((a) => a.name === "manifest.json")) return null;
+  return { latest: trunk, assessment: held(trunk, "blocked", [NO_RELEASE]) };
 }
 
 function held(
