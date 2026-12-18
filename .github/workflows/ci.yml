@@ -107,6 +107,12 @@ jobs:
         id: release
         with:
           token: ${{ steps.app-token.outputs.token }}
+      - name: Auto-merge the release PR once its checks pass
+        if: steps.release.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR: ${{ fromJSON(steps.release.outputs.pr).number }}
+        run: gh pr merge "$PR" --auto --squash --repo "$GITHUB_REPOSITORY"
 
   publish:
     needs: release-please
