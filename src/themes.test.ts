@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { sha256 } from "./assess";
 import type { AssetStatus } from "./policy";
-import { assessTheme, NO_RELEASE, type ThemeDeps } from "./themes";
+import {
+  assessTheme,
+  NO_RELEASE,
+  type ThemeDeps,
+  themeChanges,
+} from "./themes";
 import type { Release } from "./types";
 
 const DAY = 86_400_000;
@@ -228,5 +233,32 @@ describe("a theme update without a release", () => {
     );
     expect(a.reasons[0]).toContain("used to update from old/ink");
     expect(a.reasons).toContain(NO_RELEASE);
+  });
+});
+
+describe("themeChanges", () => {
+  test("theme.css as CSS, manifest.json as text, against what is installed", () => {
+    const changes = themeChanges(
+      { "manifest.json": '{"version":"1.0.0"}', "theme.css": "a{color:red}" },
+      {
+        "manifest.json": enc('{"version":"1.0.0"}'),
+        "theme.css": enc("a{color:blue}"),
+      },
+    );
+    expect(changes).toEqual([
+      { name: "manifest.json", patch: "" },
+      {
+        name: "theme.css",
+        patch: expect.stringContaining("+  color: blue") as unknown as string,
+      },
+    ]);
+  });
+
+  test("a file that is not installed yet shows as added", () => {
+    const [change] = themeChanges(
+      { "theme.css": null },
+      { "theme.css": enc("a{color:red}") },
+    );
+    expect(change?.patch).toContain("+  color: red");
   });
 });

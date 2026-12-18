@@ -45,9 +45,9 @@ When you click **Update** or **Update all** in Obsidian, Obsidian chooses the ve
 
 When you update a theme from Obsidian's **Appearance** settings, Airlock checks it the same way: the release must be old enough, `theme.css` is checked for an attestation like a plugin's `main.js`, and the release's `manifest.json` must name the theme. Only the files Airlock checked are installed.
 
-Some themes have no release to check. Obsidian then installs the theme's files from its default branch, as they are at that moment. Airlock holds these updates, and shows why. You can install them anyway: Airlock then installs exactly the files it showed you, and nothing if they changed in the meantime.
+Some themes have no release to check. Obsidian then installs the theme's files from its default branch, as they are at that moment. Airlock holds these updates, and shows why and what they would change in `theme.css` and `manifest.json`. You can install them anyway: Airlock then installs exactly the files it showed you, and nothing if they changed in the meantime.
 
-Airlock does not yet list theme updates on its review page or check for them in the background, and does not show what changed in a theme.
+The same window shows what any held theme update would change. Airlock does not yet list theme updates on its review page or check for them in the background.
 
 ## Mobile
 
