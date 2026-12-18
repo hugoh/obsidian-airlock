@@ -119,20 +119,50 @@ const failed = (
 export const errorMessage = (e: unknown) =>
   e instanceof Error ? e.message : String(e);
 
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+
+export function repoChangeReason(repo: string, pinned: string): string | null {
+  return pinned.toLowerCase() === repo.toLowerCase()
+    ? null
+    : `this update comes from ${repo}, but this plugin used to update from ${pinned}. If the plugin moved, forget the old repository in Airlock's settings`;
+}
+
+/**
+ * With `fetchFiles` off, only manifest.json is downloaded and the other files
+ * are taken at the digest GitHub lists for them, so no `files` come back.
+ * Installing always assesses with the files.
+ */
 export async function assess(
   plugin: Installed,
   tag: string,
   deps: Deps,
+  { fetchFiles = true }: { fetchFiles?: boolean } = {},
 ): Promise<Assessment> {
   let release: Release | null;
   const files: Record<string, Uint8Array> = {};
   const digests: Record<string, string> = {};
+  let skipped = false;
   try {
     release = await deps.releaseByTag(plugin.repo, tag);
     if (!release)
       return failed(tag, "blocked", `${plugin.repo} has no release ${tag}`);
-    for (const asset of release.assets) {
-      if (!INSTALLED_FILES.includes(asset.name)) continue;
+    const installable = release.assets.filter((a) =>
+      INSTALLED_FILES.includes(a.name),
+    );
+    const huge = installable.find((a) => (a.size ?? 0) > MAX_FILE_BYTES);
+    if (huge) {
+      return failed(
+        tag,
+        "blocked",
+        `${huge.name} is too large to check (${Math.round((huge.size ?? 0) / 1024 / 1024)} MB)`,
+      );
+    }
+    for (const asset of installable) {
+      if (!fetchFiles && asset.digest && asset.name !== "manifest.json") {
+        digests[asset.name] = asset.digest;
+        skipped = true;
+        continue;
+      }
       const data = await deps.download(asset.url);
       const digest = await sha256(data);
       if (asset.digest && asset.digest !== digest) {
@@ -204,11 +234,8 @@ export async function assess(
   const tooNew = readyAt === null || readyAt > deps.now();
   const refusals: string[] = [];
   const pinned = await deps.pinRepo(plugin.repo);
-  if (pinned.toLowerCase() !== plugin.repo.toLowerCase()) {
-    refusals.push(
-      `this update comes from ${plugin.repo}, but this plugin used to update from ${pinned}`,
-    );
-  }
+  const moved = repoChangeReason(plugin.repo, pinned);
+  if (moved) refusals.push(moved);
   if (release.prerelease) refusals.push(`${tag} is marked as a prerelease`);
   if (compareVersions(tag, plugin.version) <= 0) {
     refusals.push(`${tag} is not newer than the installed ${plugin.version}`);
@@ -236,7 +263,7 @@ export async function assess(
     readyAt,
     attestations,
     digests,
-    files,
+    ...(!skipped && { files }),
   };
 }
 
@@ -300,7 +327,9 @@ async function selectUpdate(
     if (!oldEnough && stillWaiting(previous, release.tag, date, deps)) {
       return { latest, assessment: previous };
     }
-    const assessment = await assess(plugin, release.tag, deps);
+    const assessment = await assess(plugin, release.tag, deps, {
+      fetchFiles: false,
+    });
     if (assessment.status !== "incompatible") return { latest, assessment };
   }
   return null;

@@ -36,6 +36,7 @@ function deps(
     readLocal: async () => null,
     attestedMemory: () => [],
     remember: async () => {},
+    pinRepo: async (repo) => repo,
     now: () => NOW,
     minAgeMs: 7 * DAY,
     mode: "regressions",
@@ -208,5 +209,22 @@ describe("pluginStatus", () => {
     const s = await pluginStatus(plugin, deps([], {}));
     expect(s.newest).toBeNull();
     expect(s.policy.state).toBe("unknown");
+  });
+});
+
+describe("pluginStatus, for a plugin that used to update from another repository", () => {
+  test("is blocked, like the update check", async () => {
+    const s = await pluginStatus(
+      plugin,
+      deps(
+        [release("1.1.0", 30), old],
+        { "1.1.0": "valid" },
+        {
+          pinRepo: async () => "original/demo",
+        },
+      ),
+    );
+    expect(s.policy.state).toBe("blocked");
+    expect(s.policy.reasons.join(" ")).toContain("original/demo");
   });
 });

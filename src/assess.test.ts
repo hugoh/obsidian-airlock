@@ -460,4 +460,65 @@ test("an update from a different repository than before does not pass", async ()
   const result = await assess(plugin, "2.0.0", deps);
   expect(result.status).toBe("blocked");
   expect(result.reasons.join(" ")).toContain("original/demo");
+  expect(result.reasons.join(" ")).toContain("forget the old repository");
+});
+
+describe("download size", () => {
+  test("a file over the limit is refused without downloading it", async () => {
+    const w = await world({ "2.0.0": { daysAgo: 30, files: js } });
+    const asset = w.releases[0]?.assets.find((a) => a.name === "main.js");
+    if (asset) asset.size = 30 * 1024 * 1024;
+    let downloads = 0;
+    const deps = {
+      ...w.deps,
+      download: async (url: string) => {
+        downloads++;
+        return w.deps.download(url);
+      },
+    };
+    const result = await assess(plugin, "2.0.0", deps);
+    expect(result.status).toBe("blocked");
+    expect(result.reasons.join(" ")).toContain("main.js is too large");
+    expect(downloads).toBe(0);
+  });
+});
+
+describe("findUpdate downloads", () => {
+  test("only the manifest, when GitHub lists the other files' digests", async () => {
+    const w = await world({
+      "1.1.0": { daysAgo: 10, files: js, attested: ["main.js"] },
+    });
+    const urls: string[] = [];
+    const deps = {
+      ...w.deps,
+      download: async (url: string) => {
+        urls.push(url);
+        return w.deps.download(url);
+      },
+    };
+    const update = await findUpdate(plugin, deps);
+    expect(urls).toEqual([
+      "https://github.com/o/r/releases/download/1.1.0/manifest.json",
+    ]);
+    expect(update?.assessment.status).toBe("ready");
+    expect(update?.assessment.files).toBeUndefined();
+    expect(update?.assessment.digests["main.js"]).toBe(
+      await sha256(enc("code")),
+    );
+  });
+
+  test("everything, when GitHub lists no digest", async () => {
+    const w = await world({ "1.1.0": { daysAgo: 10, files: js } });
+    for (const asset of w.releases[0]?.assets ?? []) asset.digest = undefined;
+    let downloads = 0;
+    const deps = {
+      ...w.deps,
+      download: async (url: string) => {
+        downloads++;
+        return w.deps.download(url);
+      },
+    };
+    await findUpdate(plugin, deps);
+    expect(downloads).toBe(2);
+  });
 });

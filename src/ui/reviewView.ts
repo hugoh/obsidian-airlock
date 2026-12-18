@@ -110,10 +110,15 @@ export class ReviewView extends ItemView {
   show(target: Target | null, page = this.page) {
     this.target = target;
     this.page = page;
-    this.refresh();
+    this.render();
   }
 
+  /** A review page is not redrawn when results change: that would download and check the release again. */
   refresh() {
+    if (!this.target) this.render();
+  }
+
+  private render() {
     const generation = ++this.generation;
     this.contentEl.empty();
     this.contentEl.addClass("airlock-review");
@@ -218,11 +223,17 @@ export class ReviewView extends ItemView {
       .addButton((b) => b.setButtonText("Back").onClick(() => this.show(null)));
     const loading = el.createEl("p", { text: "Downloading and checking…" });
 
-    const assessment = await this.plugin.assessVersion(
-      target.id,
-      target.repo,
-      target.version,
-    );
+    let assessment: Assessment;
+    try {
+      assessment = await this.plugin.assessVersion(
+        target.id,
+        target.repo,
+        target.version,
+      );
+    } catch (e) {
+      if (generation === this.generation) loading.setText(errorMessage(e));
+      return;
+    }
     if (generation !== this.generation) return;
     loading.remove();
 

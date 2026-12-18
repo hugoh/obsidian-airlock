@@ -11,7 +11,7 @@ export type NoteBlock =
 
 const INLINE = /\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|`([^`]+)`/g;
 
-export function parseInline(line: string): Span[] {
+function parseInline(line: string): Span[] {
   const spans: Span[] = [];
   let last = 0;
   for (const m of line.matchAll(INLINE)) {

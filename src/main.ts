@@ -11,6 +11,7 @@ import { assetStatus, type Verifier } from "./attestation";
 import { type Approval, canInstall, installGate } from "./gate";
 import { GitHub, type Http, RateLimitError } from "./github";
 import { writePluginFiles } from "./installer";
+import { restorePending } from "./pending";
 import { runPool } from "./pool";
 import { progressLabel } from "./progress";
 import { dueForCheck, effective, normalize, type Settings } from "./settings";
@@ -182,8 +183,9 @@ export default class AirlockPlugin extends Plugin {
       void this.signatureProblem().then((problem) => {
         if (problem) this.changed();
       });
-      this.pending =
-        (this.app.loadLocalStorage("airlock-pending") as PendingUpdate[]) ?? [];
+      this.pending = restorePending(
+        this.app.loadLocalStorage("airlock-pending"),
+      );
       this.renderBadges();
       void this.checkIfDue();
       this.registerInterval(
@@ -260,6 +262,11 @@ export default class AirlockPlugin extends Plugin {
     return this.updateSettings({
       repos: { ...this.settings.repos, [id]: repo },
     });
+  }
+
+  forgetRepo(id: string) {
+    const { [id]: _forgotten, ...repos } = this.settings.repos;
+    return this.updateSettings({ repos });
   }
 
   private async rememberAttested(id: string, names: string[]) {

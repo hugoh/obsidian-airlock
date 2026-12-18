@@ -2,6 +2,7 @@ import { Setting } from "obsidian";
 import { errorMessage } from "../assess";
 import type AirlockPlugin from "../main";
 import type { AssetStatus } from "../policy";
+import { runPool } from "../pool";
 import type { PluginStatus } from "../status";
 import { renderProgress, type TimedProgress } from "./progressBar";
 
@@ -83,31 +84,32 @@ export class StatusTable {
       this.draw();
       return;
     }
-    for (const [done, id] of ids.entries()) {
-      const entry = this.rows.get(id);
-      const repo = repos.get(id);
-      if (!entry) continue;
-      let row: Row;
-      if (!repo) {
-        row = { kind: "not-listed" };
-      } else {
-        try {
-          row = { kind: "ok", status: await this.plugin.statusOf(id, repo) };
-        } catch (e) {
-          row = {
-            kind: "error",
-            message: errorMessage(e),
-          };
+    let done = 0;
+    await runPool(
+      ids,
+      this.plugin.checkConcurrency,
+      async (id) => {
+        const entry = this.rows.get(id);
+        const repo = repos.get(id);
+        if (!entry) return;
+        let row: Row;
+        if (!repo) {
+          row = { kind: "not-listed" };
+        } else {
+          try {
+            row = { kind: "ok", status: await this.plugin.statusOf(id, repo) };
+          } catch (e) {
+            row = { kind: "error", message: errorMessage(e) };
+          }
         }
-      }
-      if (run !== this.run) return;
-      entry.row = row;
-      this.progress =
-        done + 1 < ids.length
-          ? { done: done + 1, total: ids.length, startedAt }
-          : null;
-      this.draw();
-    }
+        if (run !== this.run) return;
+        entry.row = row;
+        this.progress =
+          ++done < ids.length ? { done, total: ids.length, startedAt } : null;
+        this.draw();
+      },
+      () => run !== this.run,
+    );
   }
 
   private draw() {

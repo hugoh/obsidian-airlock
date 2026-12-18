@@ -394,3 +394,12 @@ describe("results version", () => {
     expect(plugin.resultsVersion).toBe(before + 1);
   });
 });
+
+describe("forgetting a pinned repository", () => {
+  test("lets the plugin update from another repository", async () => {
+    const { plugin } = make();
+    await plugin.updateSettings({ repos: { a: "o/a", b: "o/b" } });
+    await plugin.forgetRepo("a");
+    expect(plugin.settings.repos).toEqual({ b: "o/b" });
+  });
+});

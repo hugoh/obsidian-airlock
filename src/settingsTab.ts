@@ -65,6 +65,20 @@ export class AirlockSettingTab extends PluginSettingTab {
                 .setValue(current().mode ?? "")
                 .onChange((value) => save({ mode: value || undefined })),
             );
+          const pinned = this.plugin.settings.repos[id];
+          if (pinned) {
+            setting.addButton((button) =>
+              button
+                .setButtonText("Forget repository")
+                .setTooltip(
+                  `Airlock only takes updates from ${pinned}. Forget it if the plugin moved.`,
+                )
+                .onClick(async () => {
+                  await this.plugin.forgetRepo(id);
+                  button.setButtonText("Forgotten").setDisabled(true);
+                }),
+            );
+          }
         },
       }));
 

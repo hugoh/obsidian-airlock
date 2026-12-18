@@ -63,6 +63,7 @@ interface ApiRelease {
     browser_download_url: string;
     updated_at: string | null;
     digest?: string | null;
+    size?: number;
   }[];
 }
 
@@ -82,6 +83,7 @@ const toRelease = (r: ApiRelease): Release => ({
     name: a.name,
     url: a.browser_download_url,
     updatedAt: a.updated_at,
+    size: a.size,
     digest: a.digest?.startsWith("sha256:") ? a.digest.slice(7) : undefined,
   })),
 });

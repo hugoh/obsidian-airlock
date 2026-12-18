@@ -3,6 +3,7 @@ interface Asset {
   url: string;
   updatedAt: string | null;
   digest?: string;
+  size?: number;
 }
 
 export interface Release {
