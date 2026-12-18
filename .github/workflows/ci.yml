@@ -54,6 +54,11 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     timeout-minutes: 15
     runs-on: ubuntu-latest
+    # The oldest stable Obsidian at or above manifest.json's minAppVersion (1.15.1), and the latest.
+    strategy:
+      fail-fast: false
+      matrix:
+        obsidian: ["1.15.1/earliest", "latest/latest"]
     permissions:
       contents: read
     steps:
@@ -72,11 +77,10 @@ jobs:
           DISPLAY=:99 herbstluftwm &
           sleep 1
 
-            # The oldest stable Obsidian at or above manifest.json's minAppVersion (1.15.1), and the latest.
       - run: bun run test:e2e
         env:
           WDIO_MAX_INSTANCES: 1
-          OBSIDIAN_VERSIONS: "1.15.1/earliest latest/latest"
+          OBSIDIAN_VERSIONS: ${{ matrix.obsidian }}
 
   # The Sigstore library is unaudited, so its verdicts are compared with GitHub's own verifier.
   sigstore:
