@@ -138,13 +138,17 @@ export async function assess(
   plugin: Installed,
   tag: string,
   deps: Deps,
-  { fetchFiles = true }: { fetchFiles?: boolean } = {},
+  {
+    fetchFiles = true,
+    onStep,
+  }: { fetchFiles?: boolean; onStep?: (step: string) => void } = {},
 ): Promise<Assessment> {
   let release: Release | null;
   const files: Record<string, Uint8Array> = {};
   const digests: Record<string, string> = {};
   let skipped = false;
   try {
+    onStep?.(`Looking up release ${tag}`);
     release = await deps.releaseByTag(plugin.repo, tag);
     if (!release)
       return failed(tag, "blocked", `${plugin.repo} has no release ${tag}`);
@@ -165,6 +169,7 @@ export async function assess(
         skipped = true;
         continue;
       }
+      onStep?.(`Downloading ${asset.name}`);
       const data = await deps.download(asset.url);
       const digest = await sha256(data);
       if (asset.digest && asset.digest !== digest) {
@@ -217,9 +222,15 @@ export async function assess(
   const problems: string[] = [];
   const attestations: Record<string, AssetStatus> = {};
   for (const [name, digest] of Object.entries(digests)) {
-    attestations[name] = deps.checkAttestations
-      ? await deps.status(plugin.repo, digest, problems)
-      : "skipped";
+    if (deps.checkAttestations) {
+      onStep?.(`Checking the attestation of ${name}`);
+      attestations[name] = await deps.status(plugin.repo, digest, problems);
+    } else {
+      attestations[name] = "skipped";
+    }
+  }
+  if (deps.checkAttestations) {
+    onStep?.("Checking the attestation of the installed version");
   }
   const before = deps.checkAttestations
     ? await baseline(plugin, deps, problems)

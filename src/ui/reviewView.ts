@@ -170,6 +170,22 @@ export class ReviewView extends ItemView {
             await this.plugin.checkWithFeedback();
           }),
       );
+    const ready = this.plugin.readyCount();
+    if (ready > 0) {
+      new Setting(el)
+        .setName(`${ready} ready to install`)
+        .setDesc("Each one is checked again before it is installed.")
+        .addButton((b) =>
+          b
+            .setButtonText("Install all ready")
+            .setCta()
+            .onClick(async () => {
+              b.setDisabled(true);
+              await this.plugin.installReady((text) => b.setButtonText(text));
+              this.refresh();
+            }),
+        );
+    }
     const { progress } = this.plugin;
     if (progress) renderProgress(el, progress);
     if (!this.plugin.gateActive) {
@@ -229,6 +245,9 @@ export class ReviewView extends ItemView {
         target.id,
         target.repo,
         target.version,
+        (step) => {
+          if (generation === this.generation) loading.setText(`${step}…`);
+        },
       );
     } catch (e) {
       if (generation === this.generation) loading.setText(errorMessage(e));
