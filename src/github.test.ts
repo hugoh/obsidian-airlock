@@ -155,10 +155,6 @@ describe("GitHub", () => {
   });
 
   describe("trunkVersion, asked again", () => {
-    const T0 = Date.parse("2026-06-30T00:00:00Z");
-    const MIN = 60_000;
-    afterEach(() => setSystemTime());
-
     /** Answers in turn; an Error is thrown, as when offline. */
     function scripted(
       answers: ({ status: number; body?: unknown; etag?: string } | Error)[],
@@ -194,46 +190,16 @@ describe("GitHub", () => {
       etag,
     });
 
-    test("within five minutes, reuses the answer without asking", async () => {
-      setSystemTime(new Date(T0));
-      const { github, calls } = scripted([v("1.0.0")]);
-      await github.trunkVersion("o/r");
-      setSystemTime(new Date(T0 + 4 * MIN));
-      expect(await github.trunkVersion("O/R")).toBe("1.0.0");
-      expect(calls).toHaveLength(1);
-    });
-
-    test("after that, revalidates with the ETag", async () => {
-      setSystemTime(new Date(T0));
+    test("always asks, with the ETag of the last answer", async () => {
       const { github, calls } = scripted([v("1.0.0"), { status: 304 }]);
       await github.trunkVersion("o/r");
-      setSystemTime(new Date(T0 + 6 * MIN));
-      expect(await github.trunkVersion("o/r")).toBe("1.0.0");
-      expect(calls[1]).toEqual({ "If-None-Match": '"1.0.0"' });
-      setSystemTime(new Date(T0 + 10 * MIN));
-      expect(await github.trunkVersion("o/r")).toBe("1.0.0");
-      expect(calls).toHaveLength(2);
-    });
-
-    test("asked to revalidate, asks even within five minutes, with the ETag", async () => {
-      setSystemTime(new Date(T0));
-      const { github, calls } = scripted([v("1.0.0"), v("1.1.0")]);
-      await github.trunkVersion("o/r");
-      setSystemTime(new Date(T0 + MIN));
-      expect(await github.trunkVersion("o/r", { revalidate: true })).toBe(
-        "1.1.0",
-      );
-      expect(calls[1]).toEqual({ "If-None-Match": '"1.0.0"' });
-      // What it read is then reused by the next caller that does not insist.
-      expect(await github.trunkVersion("o/r")).toBe("1.1.0");
-      expect(calls).toHaveLength(2);
+      expect(await github.trunkVersion("O/R")).toBe("1.0.0");
+      expect(calls).toEqual([{}, { "If-None-Match": '"1.0.0"' }]);
     });
 
     test("takes a new version", async () => {
-      setSystemTime(new Date(T0));
       const { github } = scripted([v("1.0.0"), v("1.1.0")]);
       await github.trunkVersion("o/r");
-      setSystemTime(new Date(T0 + 6 * MIN));
       expect(await github.trunkVersion("o/r")).toBe("1.1.0");
     });
 
@@ -242,35 +208,20 @@ describe("GitHub", () => {
       ["rate limited", { status: 429 }],
       ["a server error", { status: 503 }],
     ])("keeps the last answer when %s", async (_name, failure) => {
-      setSystemTime(new Date(T0));
-      const { github, calls } = scripted([v("1.0.0"), failure, v("1.1.0")]);
+      const { github } = scripted([v("1.0.0"), failure, v("1.1.0")]);
       await github.trunkVersion("o/r");
-      setSystemTime(new Date(T0 + 6 * MIN));
       expect(await github.trunkVersion("o/r")).toBe("1.0.0");
-      // A failure does not count as confirmation: the next call asks again.
       expect(await github.trunkVersion("o/r")).toBe("1.1.0");
-      expect(calls).toHaveLength(3);
     });
 
     test.each([
       ["gone", { status: 404 }],
       ["without a version", { status: 200, body: { id: "x" } }],
     ])("forgets it once the manifest is %s", async (_name, answer) => {
-      setSystemTime(new Date(T0));
       const { github, stored } = scripted([v("1.0.0"), answer]);
       await github.trunkVersion("o/r");
-      setSystemTime(new Date(T0 + 6 * MIN));
       expect(await github.trunkVersion("o/r")).toBeNull();
       expect(stored()).toEqual({});
-    });
-
-    test("a clock set back does not keep an answer fresh", async () => {
-      setSystemTime(new Date(T0));
-      const { github, calls } = scripted([v("1.0.0"), { status: 304 }]);
-      await github.trunkVersion("o/r");
-      setSystemTime(new Date(T0 - 60 * MIN));
-      await github.trunkVersion("o/r");
-      expect(calls).toHaveLength(2);
     });
   });
 
@@ -279,15 +230,16 @@ describe("GitHub", () => {
     expect(trunkEntries("x")).toEqual({});
     expect(
       trunkEntries({
-        good: { version: "1.0.0", at: 1, etag: '"e"' },
-        noEtag: { version: "1.0.0", at: 1, etag: 5 },
-        noVersion: { at: 1 },
-        badAt: { version: "1.0.0", at: "now" },
+        good: { version: "1.0.0", etag: '"e"' },
+        noEtag: { version: "1.0.0", etag: 5 },
+        older: { version: "1.0.0", at: 1 },
+        noVersion: { etag: '"e"' },
         empty: null,
       }),
     ).toEqual({
-      good: { version: "1.0.0", at: 1, etag: '"e"' },
-      noEtag: { version: "1.0.0", at: 1 },
+      good: { version: "1.0.0", etag: '"e"' },
+      noEtag: { version: "1.0.0" },
+      older: { version: "1.0.0" },
     });
   });
 

@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { assetStatus, presenceVerifier, type Verifier } from "./attestation";
+import {
+  assetStatus,
+  presenceVerifier,
+  rememberValid,
+  type Verifier,
+} from "./attestation";
+import type { AssetStatus } from "./policy";
 
 const DIGEST = "aa11";
 const statement = (digest: string) =>
@@ -146,5 +152,51 @@ describe("presenceVerifier", () => {
     expect(
       await assetStatus("o/r", DIGEST, has(bundle("bb22")), presenceVerifier),
     ).toBe("invalid");
+  });
+});
+
+describe("rememberValid", () => {
+  function counted(results: AssetStatus[]) {
+    const asked: string[] = [];
+    const status = rememberValid(async (repo, sha256) => {
+      asked.push(`${repo} ${sha256}`);
+      return results.shift() ?? "none";
+    });
+    return { status, asked };
+  }
+
+  test("a file that verified is not looked up again", async () => {
+    const { status, asked } = counted(["valid"]);
+    expect(await status("o/r", "aa")).toBe("valid");
+    expect(await status("O/R", "aa")).toBe("valid");
+    expect(asked).toEqual(["o/r aa"]);
+  });
+
+  test("only for the same repository and file", async () => {
+    const { status, asked } = counted(["valid", "none", "none"]);
+    await status("o/r", "aa");
+    expect(await status("o/r", "bb")).toBe("none");
+    expect(await status("other/r", "aa")).toBe("none");
+    expect(asked).toHaveLength(3);
+  });
+
+  test.each<AssetStatus>(["none", "present", "invalid", "unknown"])(
+    "%s is looked up again",
+    async (first) => {
+      const { status, asked } = counted([first, "valid"]);
+      expect(await status("o/r", "aa")).toBe(first);
+      expect(await status("o/r", "aa")).toBe("valid");
+      expect(asked).toHaveLength(2);
+    },
+  );
+
+  test("passes problems through", async () => {
+    const status = rememberValid(async (_repo, _sha, problems) => {
+      problems?.push("offline");
+      return "unknown";
+    });
+    const problems: string[] = [];
+    await status("o/r", "aa", problems);
+    expect(problems).toEqual(["offline"]);
   });
 });

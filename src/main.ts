@@ -7,7 +7,7 @@ import {
   type Installed,
   type Update,
 } from "./assess";
-import { assetStatus, type Verifier } from "./attestation";
+import { assetStatus, rememberValid, type Verifier } from "./attestation";
 import { type Approval, canInstall, installGate } from "./gate";
 import { GitHub, type Http, RateLimitError, trunkEntries } from "./github";
 import { installAll } from "./installAll";
@@ -99,6 +99,15 @@ export default class AirlockPlugin extends Plugin {
       load: () => trunkEntries(this.app.loadLocalStorage("airlock-trunk")),
       save: (entries) => this.app.saveLocalStorage("airlock-trunk", entries),
     },
+  );
+  private attestationStatus = rememberValid((repo, digest, problems) =>
+    assetStatus(
+      repo,
+      digest,
+      (r, d) => this.github.attestations(r, d),
+      this.verifier,
+      problems,
+    ),
   );
   private checking: Promise<void> | null = null;
   gateActive = false;
@@ -227,24 +236,15 @@ export default class AirlockPlugin extends Plugin {
     this.renderBadges();
   }
 
-  /** `manual`: the user asked for this check, so nothing is reused without asking GitHub. */
-  deps(plugin: Installed, { manual = false } = {}): Deps {
+  deps(plugin: Installed): Deps {
     const dir = this.manager.manifests[plugin.id]?.dir;
     const adapter = this.app.vault.adapter;
     return {
       releases: (repo) => this.github.releases(repo),
       releaseByTag: (repo, tag) => this.github.releaseByTag(repo, tag),
-      trunkVersion: (repo) =>
-        this.github.trunkVersion(repo, { revalidate: manual }),
+      trunkVersion: (repo) => this.github.trunkVersion(repo),
       download: (url) => this.github.download(url),
-      status: (repo, digest, problems) =>
-        assetStatus(
-          repo,
-          digest,
-          (r, d) => this.github.attestations(r, d),
-          this.verifier,
-          problems,
-        ),
+      status: this.attestationStatus,
       readLocal: async (name) => {
         const path = `${dir}/${name}`;
         return dir && (await adapter.exists(path))
@@ -464,9 +464,8 @@ export default class AirlockPlugin extends Plugin {
     }
   }
 
-  /** A check already running is joined, whatever it was started for. */
-  check(resuming = false, manual = false): Promise<void> {
-    this.checking ??= this.runCheck(resuming, manual).finally(() => {
+  check(resuming = false): Promise<void> {
+    this.checking ??= this.runCheck(resuming).finally(() => {
       this.checking = null;
     });
     return this.checking;
@@ -482,7 +481,7 @@ export default class AirlockPlugin extends Plugin {
       }
     });
     try {
-      await this.check(false, true);
+      await this.check();
     } finally {
       stopListening();
     }
@@ -532,7 +531,7 @@ export default class AirlockPlugin extends Plugin {
     return resuming ? left : [...left, ...rest];
   }
 
-  private async runCheck(resuming: boolean, manual: boolean) {
+  private async runCheck(resuming: boolean) {
     const known = new Set(this.pending.map(key));
     const pending: PendingUpdate[] = [];
     const errors: string[] = [];
@@ -581,7 +580,7 @@ export default class AirlockPlugin extends Plugin {
             );
             update = await findUpdate(
               installed,
-              this.deps(installed, { manual }),
+              this.deps(installed),
               previous?.assessment,
             );
           } catch (e) {

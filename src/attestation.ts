@@ -77,3 +77,26 @@ export const presenceVerifier: Verifier = async (_repo, bundle) => {
     payload: Uint8Array.from(atob(payload), (c) => c.charCodeAt(0)),
   };
 };
+
+type Status = (
+  repo: string,
+  sha256: string,
+  problems?: string[],
+) => Promise<AssetStatus>;
+
+/**
+ * Remembers, while Airlock runs, which files verified. An attestation covers
+ * the file's exact bytes, so one that verified once verifies again: the lookup
+ * and the verification are skipped. Nothing else is remembered: an attestation
+ * can be published later, and "present" depends on this device.
+ */
+export function rememberValid(status: Status): Status {
+  const valid = new Set<string>();
+  return async (repo, sha256, problems) => {
+    const key = `${repo.toLowerCase()} ${sha256}`;
+    if (valid.has(key)) return "valid";
+    const result = await status(repo, sha256, problems);
+    if (result === "valid") valid.add(key);
+    return result;
+  };
+}
