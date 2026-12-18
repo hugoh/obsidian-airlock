@@ -130,7 +130,18 @@ const toRelease = (r: ApiRelease): Release => ({
 });
 
 export class GitHub {
-  private cache = new Map<string, { etag: string; body: Uint8Array }>();
+  /**
+   * Answers by URL, for revalidating with their ETag. What is kept is what the
+   * caller made of the answer, not GitHub's response, and it is shared: callers
+   * must not modify it. In memory only, least recently used dropped first.
+   */
+  private cache = new Map<
+    string,
+    { etag: string; value: unknown; size: number }
+  >();
+  private cachedBytes = 0;
+  /** Roughly, in characters of JSON. */
+  cacheLimit = 4 * 1024 * 1024;
   /** Counted here because callers further up turn a failed lookup into "could not check". */
   rateLimits = 0;
   private cooldowns = new Map<string | null, number>();
@@ -146,7 +157,32 @@ export class GitHub {
     return this.cooldowns.get(this.token()) ?? 0;
   }
 
-  private async api<T>(repo: string, path: string): Promise<T> {
+  private remember(url: string, etag: string, value: unknown) {
+    this.forget(url);
+    const size = JSON.stringify(value).length;
+    if (size > this.cacheLimit) return;
+    this.cache.set(url, { etag, value, size });
+    this.cachedBytes += size;
+    for (const [old] of this.cache) {
+      if (this.cachedBytes <= this.cacheLimit) break;
+      this.forget(old);
+    }
+  }
+
+  private forget(url: string) {
+    const entry = this.cache.get(url);
+    if (!entry) return;
+    this.cache.delete(url);
+    this.cachedBytes -= entry.size;
+  }
+
+  /** `read` turns GitHub's JSON into what the caller keeps; with `cache` off, nothing is kept. */
+  private async api<T>(
+    repo: string,
+    path: string,
+    read: (json: unknown) => T,
+    { cache = true }: { cache?: boolean } = {},
+  ): Promise<T> {
     checkRepo(repo);
     const url = `https://api.github.com/repos/${repo}/${path}`;
     const headers: Record<string, string> = {
@@ -158,19 +194,27 @@ export class GitHub {
       throw new RateLimitError(token !== null);
     }
     if (token) headers.Authorization = `Bearer ${token}`;
-    const cached = this.cache.get(url);
+    const cached = cache ? this.cache.get(url) : undefined;
     if (cached) headers["If-None-Match"] = cached.etag;
 
     const res = await this.http(url, headers);
     const header = (name: string) =>
       Object.entries(res.headers).find(([k]) => k.toLowerCase() === name)?.[1];
-    let body = res.body;
     if (res.status === 304 && cached) {
-      body = cached.body;
-    } else if (res.status === 200) {
+      // Used again: moves to the back of the queue, unless dropped meanwhile.
+      if (this.cache.get(url) === cached) {
+        this.cache.delete(url);
+        this.cache.set(url, cached);
+      }
+      return cached.value as T;
+    }
+    if (res.status === 200) {
+      const value = read(JSON.parse(new TextDecoder().decode(res.body)));
       const etag = header("etag");
-      if (etag) this.cache.set(url, { etag, body });
-    } else if (
+      if (cache && etag) this.remember(url, etag, value);
+      return value;
+    }
+    if (
       res.status === 429 ||
       (res.status === 403 &&
         (header("x-ratelimit-remaining") === "0" || header("retry-after")))
@@ -178,14 +222,13 @@ export class GitHub {
       this.rateLimits++;
       this.cooldowns.set(token, Date.now() + cooldownMs(header));
       throw new RateLimitError(token !== null);
-    } else if (res.status === 401 && token) {
+    }
+    if (res.status === 401 && token) {
       throw new Error(
         "GitHub rejected your token. Replace or remove it in Airlock's settings.",
       );
-    } else {
-      throw new HttpError(res.status);
     }
-    return JSON.parse(new TextDecoder().decode(body)) as T;
+    throw new HttpError(res.status);
   }
 
   async checkToken(): Promise<TokenCheck> {
@@ -216,8 +259,8 @@ export class GitHub {
   }
 
   async releases(repo: string): Promise<Release[]> {
-    return (await this.api<ApiRelease[]>(repo, "releases?per_page=100")).map(
-      toRelease,
+    return this.api(repo, "releases?per_page=100", (json) =>
+      (json as ApiRelease[]).map(toRelease),
     );
   }
 
@@ -268,11 +311,10 @@ export class GitHub {
 
   async releaseByTag(repo: string, tag: string): Promise<Release | null> {
     try {
-      return toRelease(
-        await this.api<ApiRelease>(
-          repo,
-          `releases/tags/${encodeURIComponent(tag)}`,
-        ),
+      return await this.api(
+        repo,
+        `releases/tags/${encodeURIComponent(tag)}`,
+        (json) => toRelease(json as ApiRelease),
       );
     } catch (e) {
       if (e instanceof HttpError && e.status === 404) return null;
@@ -281,18 +323,22 @@ export class GitHub {
   }
 
   async attestations(repo: string, sha256: string): Promise<unknown[]> {
-    let res: { attestations: { bundle: unknown }[] };
     try {
-      res = await this.api(repo, `attestations/sha256:${sha256}`);
+      return await this.api(repo, `attestations/sha256:${sha256}`, (json) =>
+        (json as { attestations: { bundle: unknown }[] }).attestations.map(
+          ({ bundle }) => {
+            if (!bundle)
+              throw new Error(
+                "GitHub returned an attestation without its bundle",
+              );
+            return bundle;
+          },
+        ),
+      );
     } catch (e) {
       if (e instanceof HttpError && e.status === 404) return [];
       throw e;
     }
-    return res.attestations.map(({ bundle }) => {
-      if (!bundle)
-        throw new Error("GitHub returned an attestation without its bundle");
-      return bundle;
-    });
   }
 
   async compare(
@@ -300,11 +346,13 @@ export class GitHub {
     base: string,
     head: string,
   ): Promise<ComparedFile[]> {
-    const res = await this.api<{ files?: ComparedFile[] }>(
+    // Large, and rarely asked for twice: not cached.
+    return this.api(
       repo,
       `compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
+      (json) => (json as { files?: ComparedFile[] }).files ?? [],
+      { cache: false },
     );
-    return res.files ?? [];
   }
 
   async download(url: string): Promise<Uint8Array> {

@@ -331,6 +331,91 @@ describe("GitHub", () => {
   });
 });
 
+describe("the cache of answers", () => {
+  /** Answers 200 with a body of `size` characters and ETag "url", or 304 when asked with it. */
+  function server(size = 10) {
+    const asked: { url: string; etag?: string }[] = [];
+    const http: Http = async (url, headers) => {
+      const etag = headers["If-None-Match"];
+      asked.push({ url, ...(etag && { etag }) });
+      if (etag === `"${url}"`) {
+        return {
+          status: 304,
+          headers: {} as Record<string, string>,
+          body: new Uint8Array(),
+        };
+      }
+      const body = url.includes("/compare/")
+        ? { files: [{ filename: "x".repeat(size), status: "modified" }] }
+        : [];
+      return {
+        status: 200,
+        headers: { etag: `"${url}"` },
+        body: new TextEncoder().encode(JSON.stringify(body)),
+      };
+    };
+    return { http, asked, revalidated: () => asked.filter((a) => a.etag) };
+  }
+
+  const url = (repo: string) =>
+    `https://api.github.com/repos/${repo}/releases?per_page=100`;
+
+  test("keeps what was made of the answer, shared between calls", async () => {
+    const client = gh(server().http);
+    const first = await client.releases("o/r");
+    expect(await client.releases("o/r")).toBe(first);
+  });
+
+  test("does not keep source comparisons", async () => {
+    const { http, revalidated } = server();
+    const client = gh(http);
+    await client.compare("o/r", "1.0.0", "1.1.0");
+    await client.compare("o/r", "1.0.0", "1.1.0");
+    expect(revalidated()).toEqual([]);
+  });
+
+  test("past its limit, drops the least recently used", async () => {
+    const { http, revalidated } = server();
+    const client = gh(http);
+    // An empty release list is "[]": two characters.
+    client.cacheLimit = 4;
+    await client.releases("a/r");
+    await client.releases("b/r");
+    await client.releases("a/r"); // a is now the most recent
+    await client.releases("c/r"); // so b goes
+    await client.releases("a/r");
+    await client.releases("b/r");
+    expect(revalidated().map((a) => a.url)).toEqual([url("a/r"), url("a/r")]);
+  });
+
+  test("an answer larger than the limit is not kept", async () => {
+    const { http, revalidated } = server();
+    const client = gh(http);
+    client.cacheLimit = 1;
+    await client.releases("o/r");
+    await client.releases("o/r");
+    expect(revalidated()).toEqual([]);
+  });
+
+  test("an answer that cannot be used is not kept", async () => {
+    const asked: (string | undefined)[] = [];
+    const http: Http = async (_url, headers) => {
+      asked.push(headers["If-None-Match"]);
+      return {
+        status: 200,
+        headers: { etag: '"e"' },
+        body: new TextEncoder().encode(
+          JSON.stringify({ attestations: [{ bundle: null }] }),
+        ),
+      };
+    };
+    const client = gh(http);
+    await expect(client.attestations("o/r", "aa")).rejects.toThrow();
+    await expect(client.attestations("o/r", "aa")).rejects.toThrow();
+    expect(asked).toEqual([undefined, undefined]);
+  });
+});
+
 describe("after GitHub says we are rate limited", () => {
   const T0 = Date.parse("2026-06-30T12:00:00Z");
   const SECOND = 1000;
