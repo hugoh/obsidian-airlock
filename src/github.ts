@@ -47,6 +47,11 @@ class HttpError extends Error {
   }
 }
 
+function checkRepo(repo: string) {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo))
+    throw new Error(`Invalid repo: ${repo}`);
+}
+
 export type TokenCheck =
   | { state: "missing" | "invalid" }
   | { state: "valid"; login: string }
@@ -105,8 +110,7 @@ export class GitHub {
   }
 
   private async api<T>(repo: string, path: string): Promise<T> {
-    if (!/^[\w.-]+\/[\w.-]+$/.test(repo))
-      throw new Error(`Invalid repo: ${repo}`);
+    checkRepo(repo);
     const url = `https://api.github.com/repos/${repo}/${path}`;
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
@@ -178,6 +182,28 @@ export class GitHub {
     return (await this.api<ApiRelease[]>(repo, "releases?per_page=100")).map(
       toRelease,
     );
+  }
+
+  /**
+   * The version in manifest.json on the repository's default branch: the one
+   * Obsidian offers. Null when it cannot be read, so callers fall back to the
+   * releases alone. Fetched from raw.githubusercontent.com, without the token.
+   */
+  async trunkVersion(repo: string): Promise<string | null> {
+    checkRepo(repo);
+    try {
+      const res = await this.http(
+        `https://raw.githubusercontent.com/${repo}/HEAD/manifest.json`,
+        {},
+      );
+      if (res.status !== 200) return null;
+      const { version } = JSON.parse(new TextDecoder().decode(res.body)) as {
+        version?: unknown;
+      };
+      return typeof version === "string" && version ? version : null;
+    } catch {
+      return null;
+    }
   }
 
   async releaseByTag(repo: string, tag: string): Promise<Release | null> {

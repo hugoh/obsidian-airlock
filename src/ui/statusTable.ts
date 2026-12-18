@@ -10,7 +10,7 @@ type Row =
   | { kind: "loading" }
   | { kind: "not-listed" }
   | { kind: "error"; message: string }
-  | { kind: "ok"; status: PluginStatus };
+  | { kind: "ok"; repo: string; status: PluginStatus };
 
 const ATTESTATION: Record<AssetStatus, string> = {
   valid: "✓ verified",
@@ -43,7 +43,14 @@ export class StatusTable {
   private container: HTMLElement | null = null;
   private progress: TimedProgress | null = null;
 
-  constructor(private plugin: AirlockPlugin) {}
+  constructor(
+    private plugin: AirlockPlugin,
+    private review: (target: {
+      id: string;
+      repo: string;
+      version: string;
+    }) => void,
+  ) {}
 
   render(container: HTMLElement) {
     this.container = container;
@@ -97,7 +104,11 @@ export class StatusTable {
           row = { kind: "not-listed" };
         } else {
           try {
-            row = { kind: "ok", status: await this.plugin.statusOf(id, repo) };
+            row = {
+              kind: "ok",
+              repo,
+              status: await this.plugin.statusOf(id, repo),
+            };
           } catch (e) {
             row = { kind: "error", message: errorMessage(e) };
           }
@@ -181,6 +192,18 @@ export class StatusTable {
       });
       for (const reason of policy.reasons) {
         td.createDiv({ cls: "airlock-muted", text: reason });
+      }
+      const { beta } = row.status;
+      if (beta) {
+        const note = td.createDiv({
+          cls: "airlock-muted airlock-beta",
+          text: `Beta ${beta}: published, but not offered by Obsidian. `,
+        });
+        note
+          .createEl("button", { text: "Review" })
+          .addEventListener("click", () =>
+            this.review({ id, repo: row.repo, version: beta }),
+          );
       }
     }
   }

@@ -229,6 +229,7 @@ export default class AirlockPlugin extends Plugin {
     return {
       releases: (repo) => this.github.releases(repo),
       releaseByTag: (repo, tag) => this.github.releaseByTag(repo, tag),
+      trunkVersion: (repo) => this.github.trunkVersion(repo),
       download: (url) => this.github.download(url),
       status: (repo, digest, problems) =>
         assetStatus(

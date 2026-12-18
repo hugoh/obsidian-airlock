@@ -87,7 +87,7 @@ export class ReviewView extends ItemView {
     private plugin: AirlockPlugin,
   ) {
     super(leaf);
-    this.status = new StatusTable(plugin);
+    this.status = new StatusTable(plugin, (target) => this.show(target));
   }
 
   override getViewType() {

@@ -122,6 +122,32 @@ describe("GitHub", () => {
     );
   });
 
+  describe("trunkVersion", () => {
+    test("reads manifest.json on the default branch, without the token", async () => {
+      const { http, calls } = fake(200, { id: "x", version: "1.2.3" });
+      expect(await gh(http, "secret").trunkVersion("o/r")).toBe("1.2.3");
+      expect(calls).toEqual([
+        {
+          url: "https://raw.githubusercontent.com/o/r/HEAD/manifest.json",
+          headers: {},
+        },
+      ]);
+    });
+
+    test.each([
+      [404, "Not Found"],
+      [200, { id: "x" }],
+      [200, ["1.2.3"]],
+    ])("unknown when it cannot be read (%p %p)", async (status, body) => {
+      expect(await gh(fake(status, body).http).trunkVersion("o/r")).toBeNull();
+    });
+
+    test("unknown when offline", async () => {
+      const http: Http = () => Promise.reject(new Error("offline"));
+      expect(await gh(http).trunkVersion("o/r")).toBeNull();
+    });
+  });
+
   test("a missing release is null", async () => {
     const { http } = fake(404, {});
     expect(await gh(http).releaseByTag("o/r", "1.0.0")).toBeNull();

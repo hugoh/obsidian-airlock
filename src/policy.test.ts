@@ -109,6 +109,18 @@ describe("newerReleases", () => {
     },
   );
 
+  test("a release above the default branch's version is a beta", () => {
+    const releases = [release("1.6.0", 20), release("1.5.0", 20)];
+    const pick = (trunk: string | null, betas = false) =>
+      newerReleases(releases, "1.3.0", NOW, 7 * DAY, { trunk, betas }).map(
+        (c) => c.release.tag,
+      );
+    expect(pick("1.5.0")).toEqual(["1.5.0"]);
+    expect(pick("1.5.0", true)).toEqual(["1.6.0"]);
+    expect(pick(null)).toEqual(["1.6.0", "1.5.0"]);
+    expect(pick(null, true)).toEqual([]);
+  });
+
   test("exactly the minimum age is old enough", () => {
     expect(select([release("1.4.0", 7)])[0]?.oldEnough).toBe(true);
   });

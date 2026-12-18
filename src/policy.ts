@@ -34,11 +34,24 @@ export function releaseDate(release: Release): number | null {
   return dates.some(Number.isNaN) ? null : Math.max(...dates);
 }
 
+/**
+ * Obsidian only offers the version in manifest.json on the plugin's default
+ * branch. A release above it was published without being offered: a beta.
+ * With `trunk` unknown, nothing counts as one.
+ */
+const isBeta = (tag: string, trunk: string | null) =>
+  trunk !== null && compareVersions(tag, trunk) > 0;
+
+/** Releases newer than `installed`, newest first. Betas are left out unless asked for. */
 export function newerReleases(
   releases: Release[],
   installed: string,
   now: number,
   minAgeMs: number,
+  {
+    trunk = null,
+    betas = false,
+  }: { trunk?: string | null; betas?: boolean } = {},
 ) {
   return releases
     .filter(
@@ -46,6 +59,7 @@ export function newerReleases(
         !r.draft &&
         !r.prerelease &&
         compareVersions(r.tag, installed) > 0 &&
+        isBeta(r.tag, trunk) === betas &&
         ["main.js", "manifest.json"].every((name) =>
           r.assets.some((asset) => asset.name === name),
         ),

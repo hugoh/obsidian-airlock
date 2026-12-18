@@ -133,6 +133,7 @@ function withPlugins(ids: string[]) {
         ];
       },
       releaseByTag: () => Promise.reject(new Error("not needed")),
+      trunkVersion: async () => null,
       attestedMemory: () => [],
       now: () => Date.now(),
       minAgeMs: 0,

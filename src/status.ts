@@ -11,6 +11,7 @@ export type StatusDeps = Pick<
   Deps,
   | "releases"
   | "releaseByTag"
+  | "trunkVersion"
   | "status"
   | "readLocal"
   | "attestedMemory"
@@ -34,6 +35,8 @@ interface VersionStatus {
 export interface PluginStatus {
   installed: VersionStatus;
   newest: VersionStatus | null;
+  /** The newest release above the version on the default branch, which Obsidian does not offer. */
+  beta: string | null;
   policy: {
     state: "up-to-date" | "met" | "too-new" | "blocked" | "unknown";
     reasons: string[];
@@ -63,7 +66,10 @@ export async function pluginStatus(
   plugin: Installed,
   deps: StatusDeps,
 ): Promise<PluginStatus> {
-  const releases = await deps.releases(plugin.repo);
+  const [releases, trunk] = await Promise.all([
+    deps.releases(plugin.repo),
+    deps.trunkVersion(plugin.repo),
+  ]);
   const installedRelease =
     releases.find((r) => r.tag === plugin.version) ??
     (await deps.releaseByTag(plugin.repo, plugin.version));
@@ -79,7 +85,13 @@ export async function pluginStatus(
     plugin.version,
     deps.now(),
     deps.minAgeMs,
+    { trunk },
   );
+  const beta =
+    newerReleases(releases, plugin.version, deps.now(), deps.minAgeMs, {
+      trunk,
+      betas: true,
+    })[0]?.release.tag ?? null;
   const candidate = newer[0];
   if (!candidate) {
     const published = releases.some((r) => !r.draft && !r.prerelease);
@@ -87,11 +99,13 @@ export async function pluginStatus(
       ? {
           installed,
           newest: installed,
+          beta,
           policy: { state: "up-to-date", reasons: [] },
         }
       : {
           installed,
           newest: null,
+          beta,
           policy: { state: "unknown", reasons: ["no releases found"] },
         };
   }
@@ -107,6 +121,7 @@ export async function pluginStatus(
     return {
       installed,
       newest,
+      beta,
       policy: { state: "blocked", reasons: [moved] },
     };
   }
@@ -128,6 +143,7 @@ export async function pluginStatus(
     return {
       installed,
       newest,
+      beta,
       policy: {
         state: "unknown",
         reasons: ["could not check whether the installed version was attested"],
@@ -138,5 +154,10 @@ export async function pluginStatus(
   if (decision.action === "block") state = "blocked";
   else if (!candidate.oldEnough) state = "too-new";
   else if (decision.action === "retry") state = "unknown";
-  return { installed, newest, policy: { state, reasons: decision.reasons } };
+  return {
+    installed,
+    newest,
+    beta,
+    policy: { state, reasons: decision.reasons },
+  };
 }
