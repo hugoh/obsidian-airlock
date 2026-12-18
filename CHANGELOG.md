@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/hugoh/obsidian-airlock/compare/0.7.0...0.7.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* show install progress and keep callbacks void ([#35](https://github.com/hugoh/obsidian-airlock/issues/35)) ([c2ae9aa](https://github.com/hugoh/obsidian-airlock/commit/c2ae9aa15b7052d2baf7eee2ceca3a0e5a74df28))
+
 ## [0.7.0](https://github.com/hugoh/obsidian-airlock/compare/0.6.0...0.7.0) (2026-12-18)
 
 
