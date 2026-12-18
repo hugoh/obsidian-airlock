@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/hugoh/obsidian-airlock/compare/0.3.0...0.4.0) (2026-12-18)
+
+
+### Features
+
+* show what a review is doing, and install all ready updates at once ([#22](https://github.com/hugoh/obsidian-airlock/issues/22)) ([4134f55](https://github.com/hugoh/obsidian-airlock/commit/4134f55f30394c75a0f8b13662e8f8e8a79d796d))
+
 ## [0.3.0](https://github.com/hugoh/obsidian-airlock/compare/0.2.1...0.3.0) (2026-12-18)
 
 
