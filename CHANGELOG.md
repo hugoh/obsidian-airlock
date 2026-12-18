@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/hugoh/obsidian-airlock/compare/0.5.0...0.6.0) (2026-12-18)
+
+
+### Features
+
+* gate theme updates ([#31](https://github.com/hugoh/obsidian-airlock/issues/31)) ([d34af5a](https://github.com/hugoh/obsidian-airlock/commit/d34af5a6794668556309e52ae411d8603b33d4f6))
+
 ## [0.5.0](https://github.com/hugoh/obsidian-airlock/compare/0.4.0...0.5.0) (2026-12-18)
 
 
