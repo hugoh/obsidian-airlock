@@ -379,3 +379,27 @@ describe("the recommendation to add a token", () => {
     expect(warning(200, "t")).toBeNull();
   });
 });
+
+describe("results version", () => {
+  test("goes up whenever results change, so views know to reload", () => {
+    const { plugin } = make();
+    Object.assign(plugin, {
+      app: {
+        saveLocalStorage: () => {},
+        workspace: { getLeavesOfType: () => [] },
+      },
+    });
+    const before = plugin.resultsVersion;
+    plugin.changed();
+    expect(plugin.resultsVersion).toBe(before + 1);
+  });
+});
+
+describe("forgetting a pinned repository", () => {
+  test("lets the plugin update from another repository", async () => {
+    const { plugin } = make();
+    await plugin.updateSettings({ repos: { a: "o/a", b: "o/b" } });
+    await plugin.forgetRepo("a");
+    expect(plugin.settings.repos).toEqual({ b: "o/b" });
+  });
+});

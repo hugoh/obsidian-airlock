@@ -1,4 +1,9 @@
-import { baseline, type Deps, type Installed } from "./assess";
+import {
+  baseline,
+  type Deps,
+  type Installed,
+  repoChangeReason,
+} from "./assess";
 import { type AssetStatus, decide, newerReleases, releaseDate } from "./policy";
 import { INSTALLED_FILES, type Release } from "./types";
 
@@ -14,6 +19,7 @@ export type StatusDeps = Pick<
   | "minAgeMs"
   | "mode"
   | "checkAttestations"
+  | "pinRepo"
 >;
 
 interface VersionStatus {
@@ -96,6 +102,14 @@ export async function pluginStatus(
     candidate.release,
     deps,
   );
+  const moved = repoChangeReason(plugin.repo, await deps.pinRepo(plugin.repo));
+  if (moved) {
+    return {
+      installed,
+      newest,
+      policy: { state: "blocked", reasons: [moved] },
+    };
+  }
   const assets: Record<string, AssetStatus> = {};
   for (const { name, digest } of candidate.release.assets) {
     if (!INSTALLED_FILES.includes(name)) continue;

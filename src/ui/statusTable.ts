@@ -2,6 +2,7 @@ import { Setting } from "obsidian";
 import { errorMessage } from "../assess";
 import type AirlockPlugin from "../main";
 import type { AssetStatus } from "../policy";
+import { runPool } from "../pool";
 import type { PluginStatus } from "../status";
 import { renderProgress, type TimedProgress } from "./progressBar";
 
@@ -38,6 +39,7 @@ function age(date: number | null): string {
 export class StatusTable {
   private rows = new Map<string, { version: string; row: Row }>();
   private run = 0;
+  private loadedVersion = -1;
   private container: HTMLElement | null = null;
   private progress: TimedProgress | null = null;
 
@@ -46,15 +48,18 @@ export class StatusTable {
   render(container: HTMLElement) {
     this.container = container;
     const manifests = this.plugin.manager.manifests;
-    const stale = this.plugin
-      .installedIds()
-      .some((id) => this.rows.get(id)?.version !== manifests[id]?.version);
+    const stale =
+      this.loadedVersion !== this.plugin.resultsVersion ||
+      this.plugin
+        .installedIds()
+        .some((id) => this.rows.get(id)?.version !== manifests[id]?.version);
     if (stale) void this.load();
     else this.draw();
   }
 
   private async load() {
     const run = ++this.run;
+    this.loadedVersion = this.plugin.resultsVersion;
     const manifests = this.plugin.manager.manifests;
     const ids = this.plugin.installedIds();
     this.rows = new Map(
@@ -79,31 +84,32 @@ export class StatusTable {
       this.draw();
       return;
     }
-    for (const [done, id] of ids.entries()) {
-      const entry = this.rows.get(id);
-      const repo = repos.get(id);
-      if (!entry) continue;
-      let row: Row;
-      if (!repo) {
-        row = { kind: "not-listed" };
-      } else {
-        try {
-          row = { kind: "ok", status: await this.plugin.statusOf(id, repo) };
-        } catch (e) {
-          row = {
-            kind: "error",
-            message: errorMessage(e),
-          };
+    let done = 0;
+    await runPool(
+      ids,
+      this.plugin.checkConcurrency,
+      async (id) => {
+        const entry = this.rows.get(id);
+        const repo = repos.get(id);
+        if (!entry) return;
+        let row: Row;
+        if (!repo) {
+          row = { kind: "not-listed" };
+        } else {
+          try {
+            row = { kind: "ok", status: await this.plugin.statusOf(id, repo) };
+          } catch (e) {
+            row = { kind: "error", message: errorMessage(e) };
+          }
         }
-      }
-      if (run !== this.run) return;
-      entry.row = row;
-      this.progress =
-        done + 1 < ids.length
-          ? { done: done + 1, total: ids.length, startedAt }
-          : null;
-      this.draw();
-    }
+        if (run !== this.run) return;
+        entry.row = row;
+        this.progress =
+          ++done < ids.length ? { done, total: ids.length, startedAt } : null;
+        this.draw();
+      },
+      () => run !== this.run,
+    );
   }
 
   private draw() {
@@ -118,7 +124,7 @@ export class StatusTable {
         b
           .setButtonText("Refresh")
           .setDisabled(this.progress !== null)
-          .onClick(() => void this.load()),
+          .onClick(() => void this.plugin.checkWithFeedback()),
       );
     if (this.progress) renderProgress(el, this.progress);
     const table = el
