@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/hugoh/obsidian-airlock/compare/0.6.0...0.7.0) (2026-12-18)
+
+
+### Features
+
+* list and review theme updates ([#33](https://github.com/hugoh/obsidian-airlock/issues/33)) ([966e19e](https://github.com/hugoh/obsidian-airlock/commit/966e19e2b7d2622f06e0e41f95c18fd9dcc16092))
+
 ## [0.6.0](https://github.com/hugoh/obsidian-airlock/compare/0.5.0...0.6.0) (2026-12-18)
 
 
