@@ -7,12 +7,15 @@ import {
   newerReleases,
   releaseDate,
 } from "./policy";
-import { INSTALLED_FILES, type Release } from "./types";
+import { type Kind, PLUGIN, type Release } from "./types";
 
 export interface Installed {
+  /** A plugin's id, or a theme's name. */
   id: string;
   repo: string;
   version: string;
+  /** Plugin when left out. */
+  kind?: Kind;
 }
 
 export interface Deps {
@@ -80,7 +83,7 @@ export async function baseline(
   const attested = new Set(deps.attestedMemory());
   let complete = true;
   let published: Release | null | undefined;
-  for (const name of INSTALLED_FILES) {
+  for (const name of (plugin.kind ?? PLUGIN).files) {
     if (attested.has(name)) continue;
     const local = await deps.readLocal(name);
     let status: AssetStatus = "none";
@@ -145,6 +148,7 @@ export async function assess(
     onStep,
   }: { fetchFiles?: boolean; onStep?: (step: string) => void } = {},
 ): Promise<Assessment> {
+  const kind = plugin.kind ?? PLUGIN;
   let release: Release | null;
   const files: Record<string, Uint8Array> = {};
   const digests: Record<string, string> = {};
@@ -155,7 +159,7 @@ export async function assess(
     if (!release)
       return failed(tag, "blocked", `${plugin.repo} has no release ${tag}`);
     const installable = release.assets.filter((a) =>
-      INSTALLED_FILES.includes(a.name),
+      kind.files.includes(a.name),
     );
     const huge = installable.find((a) => (a.size ?? 0) > MAX_FILE_BYTES);
     if (huge) {
@@ -188,7 +192,12 @@ export async function assess(
     return failed(tag, "retry", errorMessage(e));
   }
 
-  let manifest: { id?: unknown; version?: unknown; minAppVersion?: unknown };
+  let manifest: {
+    id?: unknown;
+    name?: unknown;
+    version?: unknown;
+    minAppVersion?: unknown;
+  };
   try {
     manifest = JSON.parse(
       new TextDecoder().decode(files["manifest.json"]),
@@ -196,11 +205,11 @@ export async function assess(
   } catch {
     return failed(tag, "blocked", "the release has no readable manifest.json");
   }
-  if (manifest.id !== plugin.id) {
+  if (manifest[kind.key] !== plugin.id) {
     return failed(
       tag,
       "blocked",
-      `the manifest's id is ${String(manifest.id)}, not ${plugin.id}`,
+      `the manifest's ${kind.key} is ${String(manifest[kind.key])}, not ${plugin.id}`,
     );
   }
   if (manifest.version !== tag) {
@@ -237,7 +246,12 @@ export async function assess(
   const before = deps.checkAttestations
     ? await baseline(plugin, deps, problems)
     : { attested: deps.attestedMemory(), complete: true };
-  let decision: Decision = decide(deps.mode, before.attested, attestations);
+  let decision: Decision = decide(
+    deps.mode,
+    before.attested,
+    attestations,
+    kind.primary,
+  );
   if (!before.complete && decision.action !== "block") {
     decision = {
       action: "retry",
@@ -245,7 +259,7 @@ export async function assess(
     };
   }
 
-  const date = releaseDate(release);
+  const date = releaseDate(release, kind.files);
   const readyAt = date === null ? null : date + deps.minAgeMs;
   const tooNew = readyAt === null || readyAt > deps.now();
   const refusals: string[] = [];

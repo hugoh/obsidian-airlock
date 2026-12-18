@@ -1,7 +1,7 @@
 {
   "name": "airlock",
   "version": "0.5.0",
-  "description": "Hold community plugin updates until they are old enough, verify their build attestations, and review the changes before installing.",
+  "description": "Hold community plugin and theme updates until they are old enough, verify their build attestations, and review the changes before installing.",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",

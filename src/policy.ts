@@ -24,11 +24,14 @@ export function compareVersions(a: string, b: string): number {
   return preA.localeCompare(preB, "en", { numeric: true });
 }
 
-export function releaseDate(release: Release): number | null {
+export function releaseDate(
+  release: Release,
+  files = INSTALLED_FILES,
+): number | null {
   const dates = [
     release.publishedAt,
     ...release.assets
-      .filter((asset) => INSTALLED_FILES.includes(asset.name))
+      .filter((asset) => files.includes(asset.name))
       .map((asset) => asset.updatedAt),
   ].map((date) => (date ? Date.parse(date) : NaN));
   return dates.some(Number.isNaN) ? null : Math.max(...dates);
@@ -79,12 +82,13 @@ export function decide(
   mode: AttestationMode,
   attestedBefore: string[],
   assets: Record<string, AssetStatus>,
+  primary = "main.js",
 ): Decision {
   const block: string[] = [];
   const retry: string[] = [];
   const warn: string[] = [];
-  if (!assets["main.js"]) block.push("the release has no main.js");
-  if (assets["main.js"] === "skipped") {
+  if (!assets[primary]) block.push(`the release has no ${primary}`);
+  if (assets[primary] === "skipped") {
     const unchecked = attestedBefore.filter(
       (name) => assets[name] === "skipped",
     );
@@ -100,9 +104,9 @@ export function decide(
       warn.push("attestations were not checked: no GitHub token is set");
     }
   }
-  if (assets["main.js"] === "present") {
+  if (assets[primary] === "present") {
     (mode === "require" ? block : warn).push(
-      "main.js has an attestation, but this device could not verify its signature",
+      `${primary} has an attestation, but this device could not verify its signature`,
     );
   }
   for (const [name, status] of Object.entries(assets)) {
@@ -115,8 +119,10 @@ export function decide(
         (mode === "warn" ? warn : block).push(
           `${name} has no attestation, but the installed version did`,
         );
-      } else if (name === "main.js") {
-        (mode === "require" ? block : warn).push("main.js has no attestation");
+      } else if (name === primary) {
+        (mode === "require" ? block : warn).push(
+          `${primary} has no attestation`,
+        );
       }
     }
   }

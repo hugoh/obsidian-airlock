@@ -262,6 +262,24 @@ describe("GitHub", () => {
     });
   });
 
+  test("raw reads the default branch, without the token", async () => {
+    const { http, calls } = fake(200, "x{}");
+    expect(
+      new TextDecoder().decode(
+        await gh(http, "secret").raw("o/r", "theme.css"),
+      ),
+    ).toBe('"x{}"');
+    expect(calls).toEqual([
+      {
+        url: "https://raw.githubusercontent.com/o/r/HEAD/theme.css",
+        headers: {},
+      },
+    ]);
+    await expect(
+      gh(fake(404, {}).http).raw("o/r", "theme.css"),
+    ).rejects.toThrow("404");
+  });
+
   test("a missing release is null", async () => {
     const { http } = fake(404, {});
     expect(await gh(http).releaseByTag("o/r", "1.0.0")).toBeNull();

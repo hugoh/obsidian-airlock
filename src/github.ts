@@ -26,7 +26,7 @@ export const NEW_TOKEN_URL = `https://github.com/settings/personal-access-tokens
   {
     name: "Airlock",
     description:
-      "Lets the Airlock plugin for Obsidian check plugin updates. No permissions needed.",
+      "Lets the Airlock plugin for Obsidian check plugin and theme updates. No permissions needed.",
     expires_in: "365",
   },
 ).toString()}`;
@@ -365,6 +365,17 @@ export class GitHub {
       (json) => (json as { files?: ComparedFile[] }).files ?? [],
       { cache: false },
     );
+  }
+
+  /** A file on the repository's default branch, as Obsidian downloads it. Without the token. */
+  async raw(repo: string, path: string): Promise<Uint8Array> {
+    checkRepo(repo);
+    const res = await this.http(
+      `https://raw.githubusercontent.com/${repo}/HEAD/${path}`,
+      {},
+    );
+    if (res.status !== 200) throw new HttpError(res.status);
+    return res.body;
   }
 
   async download(url: string): Promise<Uint8Array> {

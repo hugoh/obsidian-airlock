@@ -69,6 +69,21 @@ describe("shippedDiff", () => {
     expect(shippedDiff(before, "var a=1;")).toContain("checkSignature");
   });
 
+  test("minified CSS shows the rule that changed", () => {
+    const before = "a{color:red}b{color:blue}";
+    const after = "a{color:red}b{background:url(https://evil.example/x)}";
+    const lines = shippedDiff(before, after, "css").split("\n");
+    expect(lines).toContain("-  color: blue");
+    expect(lines).toContain("+  background: url(https://evil.example/x)");
+    expect(lines).toContain(" b {");
+  });
+
+  test("plain text is compared as it is", () => {
+    expect(shippedDiff('{"a":1}', '{"a":2}', "text")).toBe(
+      '@@ -1,1 +1,1 @@\n-{"a":1}\n+{"a":2}\n',
+    );
+  });
+
   test("Obsidian's nosourcemap suffix is not a change", () => {
     expect(shippedDiff("var a=1;\n/* nosourcemap */", "var a=1;")).toBe("");
   });

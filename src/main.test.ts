@@ -416,3 +416,96 @@ describe("forgetting a pinned repository", () => {
     expect(plugin.settings.repos).toEqual({ b: "o/b" });
   });
 });
+
+describe("a theme update without a release", () => {
+  const enc = (s: string) => new TextEncoder().encode(s);
+  const dec = (b?: Uint8Array) => new TextDecoder().decode(b);
+  const info = { name: "Ink", repo: "o/ink" };
+
+  function theme() {
+    const { plugin } = make();
+    const fs = new Map<string, Uint8Array>([
+      ["themes/Ink/theme.css", enc("old{}")],
+      ["themes/Ink.css", enc("single{}")],
+    ]);
+    const head: Record<string, string> = {
+      "manifest.json": JSON.stringify({ name: "Ink", version: "1.1.0" }),
+      "theme.css": "new{}",
+    };
+    const css = {
+      themes: { Ink: { version: "1.0.0" } },
+      oldThemes: [],
+      updates: { Ink: {} } as Record<string, unknown>,
+      reads: 0,
+      getThemeFolder: () => "themes",
+      readThemes: async () => {
+        css.reads++;
+      },
+      installTheme: async () => {},
+    };
+    Object.assign(plugin, {
+      app: {
+        customCss: css,
+        vault: {
+          adapter: {
+            exists: async (path: string) =>
+              fs.has(path) || path === "themes/Ink",
+            mkdir: async () => {},
+            readBinary: async (path: string) =>
+              (fs.get(path) as Uint8Array).slice().buffer,
+            writeBinary: async (path: string, data: ArrayBuffer) => {
+              fs.set(path, new Uint8Array(data));
+            },
+            remove: async (path: string) => {
+              fs.delete(path);
+            },
+          },
+        },
+      },
+      http: async (url: string) => {
+        const path = url.match(
+          /raw\.githubusercontent\.com\/o\/ink\/HEAD\/(.+)$/,
+        )?.[1];
+        const body = path ? head[path] : undefined;
+        return body === undefined
+          ? { status: 404, headers: {}, body: enc("{}") }
+          : { status: 200, headers: {}, body: enc(body) };
+      },
+    });
+    return { plugin, fs, head, css };
+  }
+
+  test("is held, then installs exactly the files that were approved", async () => {
+    const { plugin, fs, css } = theme();
+    const held = await plugin.installThemeUpdate(info, "1.1.0");
+    expect(held.installed).toBe(false);
+    expect(held.assessment.status).toBe("blocked");
+    expect(dec(fs.get("themes/Ink/theme.css"))).toBe("old{}");
+
+    const approved = await plugin.installThemeUpdate(info, "1.1.0", {
+      digests: held.assessment.digests,
+      override: true,
+    });
+    expect(approved.installed).toBe(true);
+    expect(dec(fs.get("themes/Ink/theme.css"))).toBe("new{}");
+    expect(JSON.parse(dec(fs.get("themes/Ink/manifest.json"))).name).toBe(
+      "Ink",
+    );
+    expect(fs.has("themes/Ink.css")).toBe(false);
+    expect(css.updates).toEqual({});
+    expect(css.reads).toBe(1);
+    expect(plugin.settings.repos["theme:Ink"]).toBe("o/ink");
+  });
+
+  test("does not install files that changed after they were approved", async () => {
+    const { plugin, fs, head } = theme();
+    const held = await plugin.installThemeUpdate(info, "1.1.0");
+    head["theme.css"] = "evil{}";
+    const approved = await plugin.installThemeUpdate(info, "1.1.0", {
+      digests: held.assessment.digests,
+      override: true,
+    });
+    expect(approved.installed).toBe(false);
+    expect(dec(fs.get("themes/Ink/theme.css"))).toBe("old{}");
+  });
+});
