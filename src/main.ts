@@ -600,6 +600,13 @@ export default class AirlockPlugin extends Plugin {
         },
         () => this.github.rateLimits > limitsBefore,
       );
+      // Plugins that are no longer installed, or no longer in the directory.
+      this.github.keepTrunkVersions(
+        Object.keys(this.manager.manifests).flatMap((id) => {
+          const repo = repos.get(id);
+          return repo ? [repo] : [];
+        }),
+      );
       const unchecked: string[] = [];
       for (const [i, manifest] of manifests.entries()) {
         const outcome = outcomes[i];

@@ -152,6 +152,18 @@ function withPlugins(ids: string[]) {
 }
 
 describe("a check", () => {
+  test("forgets default-branch versions of plugins no longer installed", async () => {
+    const w = withPlugins(["a"]);
+    w.local.set("airlock-trunk", {
+      "o/a": { version: "1.0.0" },
+      "o/removed": { version: "1.0.0" },
+    });
+    await w.plugin.check();
+    expect(w.local.get("airlock-trunk")).toEqual({
+      "o/a": { version: "1.0.0" },
+    });
+  });
+
   test("does not bring back an update that was installed while it ran", async () => {
     const w = withPlugins(["a", "b"]);
     w.onReleases(async (id) => {

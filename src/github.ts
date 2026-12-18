@@ -309,6 +309,18 @@ export class GitHub {
     return remember({ version, ...(etag && { etag }) });
   }
 
+  /** Forgets the trunk versions of every repository not in `repos`. */
+  keepTrunkVersions(repos: Iterable<string>) {
+    const keep = new Set([...repos].map((repo) => repo.toLowerCase()));
+    const entries = this.trunkStore.load();
+    const kept = Object.fromEntries(
+      Object.entries(entries).filter(([key]) => keep.has(key)),
+    );
+    if (Object.keys(kept).length < Object.keys(entries).length) {
+      this.trunkStore.save(kept);
+    }
+  }
+
   async releaseByTag(repo: string, tag: string): Promise<Release | null> {
     try {
       return await this.api(

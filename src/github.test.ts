@@ -225,6 +225,25 @@ describe("GitHub", () => {
     });
   });
 
+  test("forgets the trunk versions of repositories not kept", () => {
+    let stored: Record<string, TrunkEntry> = {
+      "o/kept": { version: "1.0.0" },
+      "o/gone": { version: "2.0.0" },
+    };
+    let saves = 0;
+    const github = new GitHub(fake(200, {}).http, () => null, {
+      load: () => stored,
+      save: (entries) => {
+        stored = entries;
+        saves++;
+      },
+    });
+    github.keepTrunkVersions(["O/Kept", "o/new"]);
+    expect(stored).toEqual({ "o/kept": { version: "1.0.0" } });
+    github.keepTrunkVersions(["o/kept"]);
+    expect(saves).toBe(1);
+  });
+
   test("stored trunk versions are checked when loaded", () => {
     expect(trunkEntries(null)).toEqual({});
     expect(trunkEntries("x")).toEqual({});
