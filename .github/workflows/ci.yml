@@ -20,6 +20,26 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # e2e and sigstore test the plugin, so a PR that only touches workflows or docs skips them.
+  changes:
+    timeout-minutes: 2
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      code: ${{ github.event_name != 'pull_request' || steps.filter.outputs.code }}
+    steps:
+      - id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          predicate-quantifier: every
+          filters: |
+            code:
+              - '**'
+              - '!.github/**'
+              - '!**/*.md'
+
   hk:
     uses: hugoh/gh-workflows/.github/workflows/hk.yml@b6de28b251bf293079c8ca2da5937070fd4e5dd7 # v1.44.0
     permissions:
@@ -30,6 +50,8 @@ jobs:
       pre-hk: bun install --frozen-lockfile
 
   e2e:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     timeout-minutes: 15
     runs-on: ubuntu-latest
     permissions:
@@ -58,6 +80,8 @@ jobs:
 
   # The Sigstore library is unaudited, so its verdicts are compared with GitHub's own verifier.
   sigstore:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     timeout-minutes: 10
     runs-on: ubuntu-latest
     permissions:
@@ -73,7 +97,7 @@ jobs:
 
   ci-gate:
     if: always()
-    needs: [hk, e2e, sigstore]
+    needs: [changes, hk, e2e, sigstore]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}
@@ -81,6 +105,7 @@ jobs:
       - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}
+          allowed-skips: e2e, sigstore
 
   release-please:
     needs: ci-gate
@@ -111,7 +136,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head release-please--branches--main --state open --json number --jq '.[0].number // empty')
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json number,headRefName --jq '[.[] | select(.headRefName | startswith("release-please--"))][0].number // empty')
           [ -z "$pr" ] || gh pr merge "$pr" --auto --squash --repo "$GITHUB_REPOSITORY"
 
   publish:
