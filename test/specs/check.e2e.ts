@@ -2,6 +2,11 @@ import { browser } from "@wdio/globals";
 import { describe, it } from "mocha";
 
 async function runCommandWith(status: number) {
+  await browser.waitUntil(() =>
+    browser.executeObsidian(
+      ({ app }) => !(app as any).plugins.plugins.airlock.checking,
+    ),
+  );
   await browser.executeObsidian(({ app }, code) => {
     const airlock = (app as any).plugins.plugins.airlock;
     for (const el of Array.from(document.querySelectorAll(".notice")))
