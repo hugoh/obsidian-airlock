@@ -35,6 +35,13 @@ describe("restorePending", () => {
     ).toEqual([entry]);
   });
 
+  test("keeps a theme's, and drops one marked oddly", () => {
+    const theme = { ...entry, theme: true as const };
+    expect(restorePending([theme, { ...entry, theme: "yes" }])).toEqual([
+      theme,
+    ]);
+  });
+
   test("returns nothing for anything that is not a list", () => {
     expect(restorePending(null)).toEqual([]);
     expect(restorePending({ length: 1 })).toEqual([]);

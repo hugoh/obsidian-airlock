@@ -7,21 +7,52 @@ import {
   type WorkspaceLeaf,
 } from "obsidian";
 import { type Assessment, errorMessage } from "../assess";
+import type { Approval } from "../gate";
 import { NEW_TOKEN_URL } from "../github";
 import type AirlockPlugin from "../main";
+import type { PendingUpdate } from "../main";
 import { type NoteBlock, parseNotes, type Span } from "../notes";
 import { readyLabel } from "../readyLabel";
 import { compareUrl, notesBetween, shippedDiff } from "../review";
+import {
+  assessTheme,
+  NO_RELEASE,
+  type ThemeInfo,
+  themeChanges,
+} from "../themes";
 import { renderPatch } from "./patch";
 import { renderProgress } from "./progressBar";
 import { StatusTable } from "./statusTable";
 
 export const REVIEW_VIEW = "airlock-review";
 
-interface Target {
-  id: string;
+/** A plugin update, or a theme update; a theme's version is null when Obsidian would install it from obsidian.css. */
+export type Target =
+  | { id: string; repo: string; version: string }
+  | { theme: ThemeInfo; version: string | null };
+
+/** What the review page needs to know about the plugin or theme it shows. */
+interface Subject {
+  name: string;
   repo: string;
-  version: string;
+  installed: string;
+  version: string | null;
+  assess(onStep: (step: string) => void): Promise<Assessment>;
+  install(
+    approval: Approval,
+  ): Promise<{ installed: boolean; assessment: Assessment }>;
+  /** A tab showing what installing the downloaded files would change. */
+  changes?: {
+    label: string;
+    render(into: HTMLElement, files: Record<string, Uint8Array>): Promise<void>;
+  };
+}
+
+/** The review target for a listed update at `version`. */
+function targetOf(p: PendingUpdate, version: string): Target {
+  return p.theme
+    ? { theme: { name: p.id, repo: p.repo }, version: version || null }
+    : { id: p.id, repo: p.repo, version };
 }
 
 const STATUS_LABELS: Record<Assessment["status"], string> = {
@@ -96,7 +127,7 @@ export class ReviewView extends ItemView {
   }
 
   override getDisplayText() {
-    return "Plugin updates";
+    return "Updates";
   }
 
   override getIcon() {
@@ -146,7 +177,7 @@ export class ReviewView extends ItemView {
     const tabs = this.contentEl.createDiv({ cls: "airlock-tabs" });
     for (const [page, label] of [
       ["updates", "Updates"],
-      ["installed", "Installed plugins"],
+      ["installed", "Installed"],
     ] as const) {
       const button = tabs.createEl("button", { text: label });
       button.toggleClass("mod-cta", page === this.page);
@@ -160,7 +191,7 @@ export class ReviewView extends ItemView {
   private renderList() {
     const el = this.contentEl;
     new Setting(el)
-      .setName("Plugin updates")
+      .setName("Updates")
       .setHeading()
       .addButton((b) =>
         b
@@ -207,49 +238,118 @@ export class ReviewView extends ItemView {
       if (status === "too-new" && readyAt) {
         desc.push(readyLabel(readyAt));
       }
+      if (p.theme) desc.unshift("Theme");
       const row = new Setting(el)
-        .setName(`${p.name}  ${p.installed} → ${version}`)
+        .setName(`${p.name}  ${p.installed} → ${version || "default branch"}`)
         .setDesc(desc.join(" · "))
         .addButton((b) =>
           b
             .setButtonText(
               p.latest === version ? "Review" : `Review candidate (${version})`,
             )
-            .onClick(() => this.show({ id: p.id, repo: p.repo, version })),
+            .onClick(() => this.show(targetOf(p, version))),
         );
       if (p.latest !== version) {
         row.addButton((b) =>
           b
             .setButtonText(`Review latest (${p.latest})`)
-            .onClick(() =>
-              this.show({ id: p.id, repo: p.repo, version: p.latest }),
-            ),
+            .onClick(() => this.show(targetOf(p, p.latest))),
         );
       }
     }
   }
 
+  private subject(target: Target): Subject | null {
+    const { plugin } = this;
+    if ("theme" in target) {
+      const info = target.theme;
+      const installed = plugin.customCss.themes[info.name]?.version;
+      if (installed === undefined) return null;
+      return {
+        name: info.name,
+        repo: info.repo,
+        installed,
+        version: target.version,
+        assess: () =>
+          assessTheme(
+            { name: info.name, version: installed },
+            info,
+            target.version,
+            plugin.themeDeps(info.name),
+          ),
+        install: (approval) =>
+          plugin.installThemeUpdate(info, target.version, approval),
+        changes: {
+          label: "Theme changes",
+          render: async (into, files) => {
+            const changes = themeChanges(
+              await plugin.installedTheme(info.name),
+              files,
+            );
+            for (const { name, patch, problem } of changes) {
+              if (patch === null) {
+                into.createEl("p", {
+                  text: `${name}: could not show the changes (${problem ?? "unknown error"}).`,
+                });
+              } else if (!patch) {
+                into.createEl("p", { text: `${name} is unchanged.` });
+              } else {
+                into.createEl("h4", { text: name });
+                renderPatch(into, patch);
+              }
+            }
+          },
+        },
+      };
+    }
+    const manifest = plugin.manager.manifests[target.id];
+    if (!manifest) return null;
+    return {
+      name: manifest.name,
+      repo: target.repo,
+      installed: manifest.version,
+      version: target.version,
+      assess: (onStep) =>
+        plugin.assessVersion(target.id, target.repo, target.version, onStep),
+      install: (approval) =>
+        plugin.install(target.id, target.repo, target.version, approval),
+      ...(!Platform.isMobile && {
+        changes: {
+          label: "Shipped code",
+          render: async (into, files) => {
+            const candidate = files["main.js"];
+            if (!candidate) return;
+            const current = await this.app.vault.adapter.read(
+              `${manifest.dir}/main.js`,
+            );
+            const patch = shippedDiff(
+              current,
+              new TextDecoder().decode(candidate),
+            );
+            if (patch) renderPatch(into, patch);
+            else into.setText("main.js is unchanged.");
+          },
+        },
+      }),
+    };
+  }
+
   private async renderDetail(target: Target, generation: number) {
-    const manifest = this.plugin.manager.manifests[target.id];
-    if (!manifest) return this.show(null);
-    const installed = manifest.version;
+    const subject = this.subject(target);
+    if (!subject) return this.show(null);
+    const { installed, version, repo } = subject;
     const el = this.contentEl;
     new Setting(el)
-      .setName(`${manifest.name}  ${installed} → ${target.version}`)
+      .setName(`${subject.name}  ${installed} → ${version ?? "default branch"}`)
       .setHeading()
       .addButton((b) => b.setButtonText("Back").onClick(() => this.show(null)));
     const loading = el.createEl("p", { text: "Downloading and checking…" });
 
     let assessment: Assessment;
     try {
-      assessment = await this.plugin.assessVersion(
-        target.id,
-        target.repo,
-        target.version,
-        (step) => {
-          if (generation === this.generation) loading.setText(`${step}…`);
-        },
-      );
+      assessment = await subject.assess((step) => {
+        if (generation === this.generation) loading.setText(`${step}…`);
+      });
     } catch (e) {
       if (generation === this.generation) loading.setText(errorMessage(e));
       return;
@@ -262,6 +362,9 @@ export class ReviewView extends ItemView {
     check(summary, "strong", tone, STATUS_LABELS[assessment.status]);
     const facts = summary.createEl("ul");
     for (const reason of assessment.reasons) check(facts, "li", tone, reason);
+    if (assessment.status === "too-new" && assessment.readyAt) {
+      check(facts, "li", tone, readyLabel(assessment.readyAt));
+    }
     for (const [name, status] of Object.entries(assessment.attestations)) {
       check(
         facts,
@@ -270,18 +373,20 @@ export class ReviewView extends ItemView {
         `${name}: ${ATTESTATION_LABELS[status]}`,
       );
     }
-    summary.createEl("a", {
-      text: "Compare on GitHub",
-      href: compareUrl(target.repo, installed, target.version),
-    });
+    if (version !== null) {
+      summary.createEl("a", {
+        text: "Compare on GitHub",
+        href: compareUrl(repo, installed, version),
+      });
+    }
 
     if (assessment.files && assessment.status !== "incompatible") {
       const safe =
         assessment.status === "ready" || assessment.status === "warn";
       new Setting(el).addButton((b) => {
         b.setButtonText(safe ? "Install" : "Install anyway").onClick(() => {
-          if (safe) void this.install(target, assessment, false);
-          else this.confirm(target, assessment);
+          if (safe) void this.install(target, subject, assessment, false);
+          else this.confirm(target, subject, assessment);
         });
         if (safe) b.setCta();
         else b.setDestructive();
@@ -317,56 +422,56 @@ export class ReviewView extends ItemView {
       return open;
     };
 
-    const openNotes = tab("Changelog", async (into) => {
-      const releases = notesBetween(
-        await this.plugin.github.releases(target.repo),
-        installed,
-        target.version,
-      );
-      for (const release of releases) {
-        into.createEl("h3", { text: release.tag });
-        renderNotes(
-          into.createDiv({ cls: "airlock-notes" }),
-          release.notes || "No release notes.",
+    const fromRelease = !assessment.reasons.includes(NO_RELEASE);
+    let first: (() => Promise<void>) | null = null;
+    if (version !== null && fromRelease) {
+      first = tab("Changelog", async (into) => {
+        const releases = notesBetween(
+          await this.plugin.github.releases(repo),
+          installed,
+          version,
         );
-      }
-    });
-    tab("Source changes", async (into) => {
-      const files = await this.plugin.github.compare(
-        target.repo,
-        installed,
-        target.version,
-      );
-      if (files.length === 0)
-        into.setText("No source changes between these tags.");
-      else addExpandToggle(into);
-      for (const file of files) {
-        const details = into.createEl("details");
-        details.createEl("summary", {
-          text: `${file.filename} (${file.status})`,
-        });
-        if (file.patch) renderPatch(details, file.patch);
-        else
-          details.createEl("p", {
-            text: "GitHub did not return a diff for this file.",
+        if (releases.length === 0) into.setText("No release notes.");
+        for (const release of releases) {
+          into.createEl("h3", { text: release.tag });
+          renderNotes(
+            into.createDiv({ cls: "airlock-notes" }),
+            release.notes || "No release notes.",
+          );
+        }
+      });
+      tab("Source changes", async (into) => {
+        const files = await this.plugin.github.compare(
+          repo,
+          installed,
+          version,
+        );
+        if (files.length === 0)
+          into.setText("No source changes between these tags.");
+        else addExpandToggle(into);
+        for (const file of files) {
+          const details = into.createEl("details");
+          details.createEl("summary", {
+            text: `${file.filename} (${file.status})`,
           });
-      }
-    });
-    const candidate = assessment.files?.["main.js"];
-    if (candidate && !Platform.isMobile) {
-      tab("Shipped code", async (into) => {
-        const current = await this.app.vault.adapter.read(
-          `${manifest.dir}/main.js`,
-        );
-        const patch = shippedDiff(current, new TextDecoder().decode(candidate));
-        if (patch) renderPatch(into, patch);
-        else into.setText("main.js is unchanged.");
+          if (file.patch) renderPatch(details, file.patch);
+          else
+            details.createEl("p", {
+              text: "GitHub did not return a diff for this file.",
+            });
+        }
       });
     }
-    await openNotes();
+    const { files } = assessment;
+    const changes = subject.changes;
+    if (files && changes) {
+      const open = tab(changes.label, (into) => changes.render(into, files));
+      first ??= open;
+    }
+    await first?.();
   }
 
-  private confirm(target: Target, assessment: Assessment) {
+  private confirm(target: Target, subject: Subject, assessment: Assessment) {
     const modal = new Modal(this.app);
     modal.setTitle("Install anyway?");
     modal.contentEl.createEl("p", {
@@ -379,11 +484,13 @@ export class ReviewView extends ItemView {
       .addButton((b) => b.setButtonText("Cancel").onClick(() => modal.close()))
       .addButton((b) =>
         b
-          .setButtonText(`Install ${target.version}`)
+          .setButtonText(
+            subject.version ? `Install ${subject.version}` : "Install",
+          )
           .setDestructive()
           .onClick(() => {
             modal.close();
-            void this.install(target, assessment, true);
+            void this.install(target, subject, assessment, true);
           }),
       );
     modal.open();
@@ -391,20 +498,20 @@ export class ReviewView extends ItemView {
 
   private async install(
     target: Target,
+    subject: Subject,
     reviewed: Assessment,
     override: boolean,
   ) {
+    const shown = subject.version ?? "the default branch";
     try {
-      const { installed, assessment } = await this.plugin.install(
-        target.id,
-        target.repo,
-        target.version,
-        { digests: reviewed.digests, override },
-      );
+      const { installed, assessment } = await subject.install({
+        digests: reviewed.digests,
+        override,
+      });
       new Notice(
         installed
-          ? `Airlock: installed ${target.id} ${target.version}`
-          : `Airlock did not install ${target.version}: the release or its checks changed since you reviewed it.\n${assessment.reasons.join("\n")}`,
+          ? `Airlock: installed ${subject.name} ${subject.version ?? ""}`.trimEnd()
+          : `Airlock did not install ${shown}: the release or its checks changed since you reviewed it.\n${assessment.reasons.join("\n")}`,
       );
       this.show(installed ? null : target);
     } catch (e) {

@@ -329,13 +329,14 @@ function stillWaiting(
   tag: string,
   date: number | null,
   deps: Deps,
+  primary: string,
 ): previous is Previous {
   return (
     previous?.status === "too-new" &&
     previous.version === tag &&
     date !== null &&
     previous.readyAt === date + deps.minAgeMs &&
-    (previous.attestations["main.js"] === "skipped") !== deps.checkAttestations
+    (previous.attestations[primary] === "skipped") !== deps.checkAttestations
   );
 }
 
@@ -344,6 +345,7 @@ async function selectUpdate(
   deps: Deps,
   previous: Previous | undefined,
 ): Promise<Update | null> {
+  const kind = plugin.kind ?? PLUGIN;
   const [releases, trunk] = await Promise.all([
     deps.releases(plugin.repo),
     deps.trunkVersion(plugin.repo),
@@ -353,7 +355,7 @@ async function selectUpdate(
     plugin.version,
     deps.now(),
     deps.minAgeMs,
-    { trunk },
+    { trunk, kind },
   );
   const latest = newer[0]?.release.tag;
   if (!latest) return null;
@@ -364,7 +366,10 @@ async function selectUpdate(
     ...newer.filter((c) => c.oldEnough),
     ...maturing,
   ]) {
-    if (!oldEnough && stillWaiting(previous, release.tag, date, deps)) {
+    if (
+      !oldEnough &&
+      stillWaiting(previous, release.tag, date, deps, kind.primary)
+    ) {
       return { latest, assessment: previous };
     }
     const assessment = await assess(plugin, release.tag, deps, {

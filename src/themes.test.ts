@@ -3,6 +3,7 @@ import { sha256 } from "./assess";
 import type { AssetStatus } from "./policy";
 import {
   assessTheme,
+  findThemeUpdate,
   NO_RELEASE,
   type ThemeDeps,
   themeChanges,
@@ -25,6 +26,8 @@ interface World {
   attested?: string[];
   daysAgo?: number;
   pinned?: string;
+  /** The version in manifest.json on the default branch. */
+  trunk?: string;
 }
 
 async function deps(world: World): Promise<ThemeDeps> {
@@ -54,7 +57,7 @@ async function deps(world: World): Promise<ThemeDeps> {
     releases: async () => releases,
     releaseByTag: async (_repo, tag) =>
       releases.find((r) => r.tag === tag) ?? null,
-    trunkVersion: async () => null,
+    trunkVersion: async () => world.trunk ?? null,
     download: async (url) => bodies.get(url) as Uint8Array,
     raw: async (_repo, path) => {
       const content = world.head?.[path];
@@ -233,6 +236,68 @@ describe("a theme update without a release", () => {
     );
     expect(a.reasons[0]).toContain("used to update from old/ink");
     expect(a.reasons).toContain(NO_RELEASE);
+  });
+});
+
+describe("findThemeUpdate", () => {
+  const theme = { name: "Ink", repo: "o/ink", version: "1.0.0" };
+  const release = (version: string, extra: object = {}) => ({
+    "manifest.json": manifest(version, extra),
+    "theme.css": `${version}{}`,
+  });
+
+  test("offers the newest release, like a plugin's", async () => {
+    const update = await findThemeUpdate(
+      theme,
+      await deps({
+        releases: { "1.0.0": release("1.0.0"), "1.1.0": release("1.1.0") },
+        trunk: "1.1.0",
+      }),
+    );
+    expect(update?.latest).toBe("1.1.0");
+    expect(update?.assessment.status).toBe("warn");
+    expect(update?.assessment.attestations["theme.css"]).toBe("none");
+  });
+
+  test("leaves out a release above the default branch's version", async () => {
+    const update = await findThemeUpdate(
+      theme,
+      await deps({ releases: { "1.1.0": release("1.1.0") }, trunk: "1.0.0" }),
+    );
+    expect(update).toBeNull();
+  });
+
+  test("holds a newer version on the default branch that has no release", async () => {
+    const update = await findThemeUpdate(
+      theme,
+      await deps({ releases: { "1.0.0": release("1.0.0") }, trunk: "1.2.0" }),
+    );
+    expect(update?.latest).toBe("1.2.0");
+    expect(update?.assessment).toMatchObject({
+      version: "1.2.0",
+      status: "blocked",
+      reasons: [NO_RELEASE],
+    });
+    expect(update?.assessment.files).toBeUndefined();
+  });
+
+  test("offers nothing when the release Obsidian would install needs a newer Obsidian", async () => {
+    const update = await findThemeUpdate(
+      theme,
+      await deps({
+        releases: { "1.1.0": release("1.1.0", { minAppVersion: "9.0.0" }) },
+        trunk: "1.1.0",
+      }),
+    );
+    expect(update).toBeNull();
+  });
+
+  test("up to date", async () => {
+    const update = await findThemeUpdate(
+      theme,
+      await deps({ releases: { "1.0.0": release("1.0.0") }, trunk: "1.0.0" }),
+    );
+    expect(update).toBeNull();
   });
 });
 

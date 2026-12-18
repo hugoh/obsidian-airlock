@@ -12,6 +12,7 @@ function isPending(v: unknown): v is PendingUpdate {
     isText(p.repo) &&
     isText(p.installed) &&
     isText(p.latest) &&
+    (p.theme === undefined || p.theme === true) &&
     typeof a === "object" &&
     a !== null &&
     isText(a.version) &&

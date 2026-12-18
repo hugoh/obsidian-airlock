@@ -1,4 +1,4 @@
-import { INSTALLED_FILES, type Release } from "./types";
+import { INSTALLED_FILES, type Kind, PLUGIN, type Release } from "./types";
 
 export type AssetStatus =
   "valid" | "present" | "none" | "invalid" | "unknown" | "skipped";
@@ -54,7 +54,8 @@ export function newerReleases(
   {
     trunk = null,
     betas = false,
-  }: { trunk?: string | null; betas?: boolean } = {},
+    kind = PLUGIN,
+  }: { trunk?: string | null; betas?: boolean; kind?: Kind } = {},
 ) {
   return releases
     .filter(
@@ -63,13 +64,13 @@ export function newerReleases(
         !r.prerelease &&
         compareVersions(r.tag, installed) > 0 &&
         isBeta(r.tag, trunk) === betas &&
-        ["main.js", "manifest.json"].every((name) =>
+        [kind.primary, "manifest.json"].every((name) =>
           r.assets.some((asset) => asset.name === name),
         ),
     )
     .sort((a, b) => compareVersions(b.tag, a.tag))
     .map((release) => {
-      const date = releaseDate(release);
+      const date = releaseDate(release, kind.files);
       return {
         release,
         date,
