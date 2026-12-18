@@ -99,6 +99,7 @@ function withPlugins(ids: string[]) {
   );
   const local = new Map<string, unknown>();
   const asked: string[] = [];
+  const manual: boolean[] = [];
   let onReleases = (_id: string): Promise<void> => Promise.resolve();
   Object.assign(plugin, {
     checkConcurrency: 1,
@@ -113,38 +114,42 @@ function withPlugins(ids: string[]) {
     },
     communityRepos: () =>
       Promise.resolve(new Map(ids.map((id) => [id, `o/${id}`]))),
-    deps: ({ id }: { id: string }) => ({
-      releases: async () => {
-        asked.push(id);
-        await onReleases(id);
-        return [
-          {
-            tag: "2.0.0",
-            draft: false,
-            prerelease: false,
-            publishedAt: "2020-01-01",
-            notes: "",
-            assets: ["main.js", "manifest.json"].map((name) => ({
-              name,
-              url: name,
-              updatedAt: "2020-01-01",
-            })),
-          },
-        ];
-      },
-      releaseByTag: () => Promise.reject(new Error("not needed")),
-      trunkVersion: async () => null,
-      attestedMemory: () => [],
-      now: () => Date.now(),
-      minAgeMs: 0,
-      checkAttestations: false,
-    }),
+    deps: ({ id }: { id: string }, options?: { manual?: boolean }) => {
+      manual.push(options?.manual ?? false);
+      return {
+        releases: async () => {
+          asked.push(id);
+          await onReleases(id);
+          return [
+            {
+              tag: "2.0.0",
+              draft: false,
+              prerelease: false,
+              publishedAt: "2020-01-01",
+              notes: "",
+              assets: ["main.js", "manifest.json"].map((name) => ({
+                name,
+                url: name,
+                updatedAt: "2020-01-01",
+              })),
+            },
+          ];
+        },
+        releaseByTag: () => Promise.reject(new Error("not needed")),
+        trunkVersion: async () => null,
+        attestedMemory: () => [],
+        now: () => Date.now(),
+        minAgeMs: 0,
+        checkAttestations: false,
+      };
+    },
   });
   return {
     plugin,
     manifests,
     local,
     asked,
+    manual,
     onReleases: (hook: typeof onReleases) => {
       onReleases = hook;
     },
@@ -152,6 +157,14 @@ function withPlugins(ids: string[]) {
 }
 
 describe("a check", () => {
+  test("asks GitHub afresh only when the user started it", async () => {
+    const w = withPlugins(["a", "b"]);
+    await w.plugin.check();
+    expect(w.manual).toEqual([false, false]);
+    await w.plugin.check(false, true);
+    expect(w.manual).toEqual([false, false, true, true]);
+  });
+
   test("does not bring back an update that was installed while it ran", async () => {
     const w = withPlugins(["a", "b"]);
     w.onReleases(async (id) => {

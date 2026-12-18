@@ -227,13 +227,15 @@ export default class AirlockPlugin extends Plugin {
     this.renderBadges();
   }
 
-  deps(plugin: Installed): Deps {
+  /** `manual`: the user asked for this check, so nothing is reused without asking GitHub. */
+  deps(plugin: Installed, { manual = false } = {}): Deps {
     const dir = this.manager.manifests[plugin.id]?.dir;
     const adapter = this.app.vault.adapter;
     return {
       releases: (repo) => this.github.releases(repo),
       releaseByTag: (repo, tag) => this.github.releaseByTag(repo, tag),
-      trunkVersion: (repo) => this.github.trunkVersion(repo),
+      trunkVersion: (repo) =>
+        this.github.trunkVersion(repo, { revalidate: manual }),
       download: (url) => this.github.download(url),
       status: (repo, digest, problems) =>
         assetStatus(
@@ -462,8 +464,9 @@ export default class AirlockPlugin extends Plugin {
     }
   }
 
-  check(resuming = false): Promise<void> {
-    this.checking ??= this.runCheck(resuming).finally(() => {
+  /** A check already running is joined, whatever it was started for. */
+  check(resuming = false, manual = false): Promise<void> {
+    this.checking ??= this.runCheck(resuming, manual).finally(() => {
       this.checking = null;
     });
     return this.checking;
@@ -479,7 +482,7 @@ export default class AirlockPlugin extends Plugin {
       }
     });
     try {
-      await this.check();
+      await this.check(false, true);
     } finally {
       stopListening();
     }
@@ -529,7 +532,7 @@ export default class AirlockPlugin extends Plugin {
     return resuming ? left : [...left, ...rest];
   }
 
-  private async runCheck(resuming: boolean) {
+  private async runCheck(resuming: boolean, manual: boolean) {
     const known = new Set(this.pending.map(key));
     const pending: PendingUpdate[] = [];
     const errors: string[] = [];
@@ -578,7 +581,7 @@ export default class AirlockPlugin extends Plugin {
             );
             update = await findUpdate(
               installed,
-              this.deps(installed),
+              this.deps(installed, { manual }),
               previous?.assessment,
             );
           } catch (e) {

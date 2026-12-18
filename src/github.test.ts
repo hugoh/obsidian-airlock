@@ -215,6 +215,20 @@ describe("GitHub", () => {
       expect(calls).toHaveLength(2);
     });
 
+    test("asked to revalidate, asks even within five minutes, with the ETag", async () => {
+      setSystemTime(new Date(T0));
+      const { github, calls } = scripted([v("1.0.0"), v("1.1.0")]);
+      await github.trunkVersion("o/r");
+      setSystemTime(new Date(T0 + MIN));
+      expect(await github.trunkVersion("o/r", { revalidate: true })).toBe(
+        "1.1.0",
+      );
+      expect(calls[1]).toEqual({ "If-None-Match": '"1.0.0"' });
+      // What it read is then reused by the next caller that does not insist.
+      expect(await github.trunkVersion("o/r")).toBe("1.1.0");
+      expect(calls).toHaveLength(2);
+    });
+
     test("takes a new version", async () => {
       setSystemTime(new Date(T0));
       const { github } = scripted([v("1.0.0"), v("1.1.0")]);

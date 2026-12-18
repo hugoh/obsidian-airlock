@@ -232,18 +232,27 @@ export class GitHub {
    * Obsidian offers. Fetched from raw.githubusercontent.com, without the token.
    *
    * An answer less than TRUNK_FRESH_MS old is reused without asking, so a check
-   * and the Installed plugins tab do not both fetch it. Older ones are
-   * revalidated with their ETag. If the fetch fails, the last answer stands, so
+   * and the Installed plugins tab do not both fetch it, unless `revalidate` is
+   * set, as for a check the user asked for. Otherwise, it is revalidated with
+   * its ETag. If the fetch fails, the last answer stands, so
    * that a network error cannot turn a beta into an update. Null when there is
    * none: callers then treat every release as a regular one.
    */
-  async trunkVersion(repo: string): Promise<string | null> {
+  async trunkVersion(
+    repo: string,
+    { revalidate = false }: { revalidate?: boolean } = {},
+  ): Promise<string | null> {
     checkRepo(repo);
     const key = repo.toLowerCase();
     const entries = this.trunkStore.load();
     const known = entries[key];
     const now = Date.now();
-    if (known && now >= known.at && now - known.at < TRUNK_FRESH_MS) {
+    if (
+      !revalidate &&
+      known &&
+      now >= known.at &&
+      now - known.at < TRUNK_FRESH_MS
+    ) {
       return known.version;
     }
     const remember = (entry: TrunkEntry | null) => {
