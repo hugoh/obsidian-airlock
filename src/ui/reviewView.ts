@@ -1,4 +1,5 @@
 import {
+  type ButtonComponent,
   ItemView,
   Modal,
   Notice,
@@ -386,8 +387,8 @@ export class ReviewView extends ItemView {
         assessment.status === "ready" || assessment.status === "warn";
       new Setting(el).addButton((b) => {
         b.setButtonText(safe ? "Install" : "Install anyway").onClick(() => {
-          if (safe) void this.install(target, subject, assessment, false);
-          else this.confirm(target, subject, assessment);
+          if (safe) void this.install(target, subject, assessment, false, b);
+          else this.confirm(target, subject, assessment, b);
         });
         if (safe) b.setCta();
         else b.setDestructive();
@@ -472,7 +473,12 @@ export class ReviewView extends ItemView {
     await first?.();
   }
 
-  private confirm(target: Target, subject: Subject, assessment: Assessment) {
+  private confirm(
+    target: Target,
+    subject: Subject,
+    assessment: Assessment,
+    button: ButtonComponent,
+  ) {
     const modal = new Modal(this.app);
     modal.setTitle("Install anyway?");
     modal.contentEl.createEl("p", {
@@ -491,7 +497,7 @@ export class ReviewView extends ItemView {
           .setDestructive()
           .onClick(() => {
             modal.close();
-            void this.install(target, subject, assessment, true);
+            void this.install(target, subject, assessment, true, button);
           }),
       );
     modal.open();
@@ -502,8 +508,12 @@ export class ReviewView extends ItemView {
     subject: Subject,
     reviewed: Assessment,
     override: boolean,
+    button: ButtonComponent,
   ) {
     const shown = subject.version ?? "the default branch";
+    const label = button.buttonEl.textContent ?? "";
+    // Downloading and checking again can take a while: say so, and take no second click.
+    button.setDisabled(true).setButtonText("Installing…");
     try {
       const { installed, assessment } = await subject.install({
         digests: reviewed.digests,
@@ -517,6 +527,7 @@ export class ReviewView extends ItemView {
       this.show(installed ? null : target);
     } catch (e) {
       new Notice(`Airlock: installation failed. ${String(e)}`);
+      button.setDisabled(false).setButtonText(label);
     }
   }
 }
