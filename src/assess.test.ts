@@ -201,6 +201,33 @@ describe("what the installed version proves", () => {
       digest === old ? "unknown" : "none";
     expect((await assess(plugin, "1.1.0", deps)).status).toBe("retry");
   });
+
+  test("says why an attestation could not be checked", async () => {
+    const { deps } = await world({ "1.1.0": { daysAgo: 10, files: js } });
+    deps.status = async (_repo, _digest, problems) => {
+      problems?.push("GitHub API rate limit reached");
+      return "unknown";
+    };
+    const a = await assess(plugin, "1.1.0", deps);
+    expect(a.status).toBe("retry");
+    expect(a.reasons).toContain(
+      "the attestation lookup failed: GitHub API rate limit reached",
+    );
+  });
+
+  test("says why the installed version's release could not be fetched", async () => {
+    const { deps, local } = await world({ "1.1.0": next });
+    local.set("main.js", enc("old"));
+    const releaseByTag = deps.releaseByTag;
+    deps.releaseByTag = async (repo, tag) => {
+      if (tag === plugin.version) throw new Error("GitHub returned 502");
+      return releaseByTag(repo, tag);
+    };
+    const a = await assess(plugin, "1.1.0", deps);
+    expect(a.reasons).toContain(
+      "the attestation lookup failed: GitHub returned 502",
+    );
+  });
 });
 
 describe("without a token", () => {
