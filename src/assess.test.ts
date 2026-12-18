@@ -84,6 +84,40 @@ describe("assess", () => {
     expect(new TextDecoder().decode(a.files?.["main.js"])).toBe("code");
   });
 
+  test("reports each step as it goes", async () => {
+    const { deps } = await world({
+      "1.1.0": { daysAgo: 10, files: js, attested: ["main.js"] },
+    });
+    const steps: string[] = [];
+    await assess(plugin, "1.1.0", deps, { onStep: (s) => steps.push(s) });
+    expect(steps).toEqual([
+      "Looking up release 1.1.0",
+      "Downloading manifest.json",
+      "Downloading main.js",
+      "Checking the attestation of manifest.json",
+      "Checking the attestation of main.js",
+      "Checking the attestation of the installed version",
+    ]);
+  });
+
+  test("does not report attestation steps when they are off", async () => {
+    const { deps } = await world({
+      "1.1.0": { daysAgo: 10, files: js },
+    });
+    const steps: string[] = [];
+    await assess(
+      plugin,
+      "1.1.0",
+      { ...deps, checkAttestations: false },
+      { onStep: (s) => steps.push(s) },
+    );
+    expect(steps).toEqual([
+      "Looking up release 1.1.0",
+      "Downloading manifest.json",
+      "Downloading main.js",
+    ]);
+  });
+
   test("too new", async () => {
     const { deps } = await world({
       "1.1.0": { daysAgo: 2, files: js, attested: ["main.js"] },

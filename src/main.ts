@@ -10,6 +10,7 @@ import {
 import { assetStatus, type Verifier } from "./attestation";
 import { type Approval, canInstall, installGate } from "./gate";
 import { GitHub, type Http, RateLimitError } from "./github";
+import { installAll } from "./installAll";
 import { writePluginFiles } from "./installer";
 import { restorePending } from "./pending";
 import { runPool } from "./pool";
@@ -307,6 +308,37 @@ export default class AirlockPlugin extends Plugin {
     return installed;
   }
 
+  readyCount(): number {
+    return this.pending.filter(isReady).length;
+  }
+
+  async installReady(onStep?: (text: string) => void) {
+    if (Platform.isMobile && !this.settings.enableMobile) {
+      new Notice(
+        "Airlock: plugin updates are turned off on mobile. Update on desktop, or allow them in Airlock's settings.",
+        10_000,
+      );
+      return;
+    }
+    const { installed, held, failed } = await installAll(
+      this.pending.filter(isReady),
+      async (p) =>
+        (await this.install(p.id, p.repo, p.assessment.version)).installed,
+      (p, done, total) =>
+        onStep?.(`Installing ${p.name} (${done + 1} of ${total})…`),
+    );
+    const lines = [
+      `Airlock: installed ${installed.length} plugin${installed.length === 1 ? "" : "s"}`,
+    ];
+    if (held.length)
+      lines.push(`Held back after a new check: ${held.join(", ")}`);
+    if (failed.length) lines.push(`Failed: ${failed.join(", ")}`);
+    new Notice(
+      lines.join("\n"),
+      held.length || failed.length ? 10_000 : undefined,
+    );
+  }
+
   private onHeld(id: string, repo: string, version: string) {
     this.app.setting.close();
     void this.openReview({ id, repo, version });
@@ -349,11 +381,12 @@ export default class AirlockPlugin extends Plugin {
     id: string,
     repo: string,
     version: string,
+    onStep?: (step: string) => void,
   ): Promise<Assessment> {
     const manifest = this.manager.manifests[id];
     if (!manifest) throw new Error(`${id} is not installed`);
     const installed = { id, repo, version: manifest.version };
-    return assess(installed, version, this.deps(installed));
+    return assess(installed, version, this.deps(installed), { onStep });
   }
 
   /** Downloads and assesses the release again, and writes only the bytes that were assessed. */
