@@ -570,6 +570,8 @@ describe("a theme update without a release", () => {
 });
 
 describe("updates the gate holds back", () => {
+  globalThis.window ??= globalThis as unknown as Window & typeof globalThis;
+  const shown = () => new Promise((resolve) => setTimeout(resolve, 350));
   function gate() {
     const { plugin } = make();
     const opened: unknown[] = [];
@@ -586,6 +588,7 @@ describe("updates the gate holds back", () => {
     const held = plugin as unknown as {
       hold(update: unknown): void;
       onHeld(target: unknown): void;
+      gated(run: () => Promise<void>): Promise<void>;
     };
     return { plugin, held, opened };
   }
@@ -623,10 +626,37 @@ describe("updates the gate holds back", () => {
     expect(plugin.pending.map((p) => p.assessment.version)).toEqual(["1.1.0"]);
   });
 
-  test("open their review page, or the list once Update all holds a second", () => {
+  test("open the review page of the one update held", async () => {
     const { held, opened } = gate();
-    held.onHeld({ id: "a", repo: "o/a", version: "2.0.0" });
-    held.onHeld({ id: "b", repo: "o/b", version: "2.0.0" });
-    expect(opened).toEqual([{ id: "a", repo: "o/a", version: "2.0.0" }, null]);
+    await held.gated(async () => {
+      held.onHeld({ id: "a", repo: "o/a", version: "2.0.0" });
+    });
+    await shown();
+    expect(opened).toEqual([{ id: "a", repo: "o/a", version: "2.0.0" }]);
+  });
+
+  test("open the list once, when Update all holds several", async () => {
+    const { held, opened } = gate();
+    for (const id of ["a", "b"]) {
+      await held.gated(async () => {
+        held.onHeld({ id, repo: `o/${id}`, version: "2.0.0" });
+      });
+    }
+    await shown();
+    expect(opened).toEqual([null]);
+  });
+
+  test("open each review page when updated one at a time", async () => {
+    const { held, opened } = gate();
+    for (const id of ["a", "b"]) {
+      await held.gated(async () => {
+        held.onHeld({ id, repo: `o/${id}`, version: "2.0.0" });
+      });
+      await shown();
+    }
+    expect(opened).toEqual([
+      { id: "a", repo: "o/a", version: "2.0.0" },
+      { id: "b", repo: "o/b", version: "2.0.0" },
+    ]);
   });
 });

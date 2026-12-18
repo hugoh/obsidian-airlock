@@ -186,7 +186,7 @@ export default class AirlockPlugin extends Plugin {
 
   override async onload() {
     const uninstall = installGate(this.manager, (repo, version, id) =>
-      this.gatedUpdate(repo, version, id),
+      this.gated(() => this.gatedUpdate(repo, version, id)),
     );
     if (uninstall) {
       this.register(uninstall);
@@ -198,7 +198,7 @@ export default class AirlockPlugin extends Plugin {
       );
     }
     const uninstallThemes = installThemeGate(this.customCss, (info, version) =>
-      this.gatedThemeUpdate(info, version),
+      this.gated(() => this.gatedThemeUpdate(info, version)),
     );
     if (uninstallThemes) this.register(uninstallThemes);
     else {
@@ -564,18 +564,40 @@ export default class AirlockPlugin extends Plugin {
     this.changed();
   }
 
-  private lastHeldAt = 0;
+  /** Gate calls still running, and what they held back so far. */
+  private gating = 0;
+  private held: Target[] = [];
+  private showHeldTimer: number | null = null;
 
   /**
-   * Shows why an update was held. Obsidian's Update all buttons install one
-   * after another: once a second is held, the list shows them all instead.
+   * Runs one call of the gate. Obsidian's Update all buttons install one
+   * update after another, so what was held is shown once a moment has passed
+   * without another starting: the review page of the one update held, or the
+   * list if there were several.
    */
+  private async gated<T>(run: () => Promise<T>): Promise<T> {
+    this.gating++;
+    if (this.showHeldTimer !== null) window.clearTimeout(this.showHeldTimer);
+    this.showHeldTimer = null;
+    try {
+      return await run();
+    } finally {
+      if (--this.gating === 0 && this.held.length) {
+        this.showHeldTimer = window.setTimeout(() => this.showHeld(), 300);
+      }
+    }
+  }
+
   private onHeld(target: Target) {
-    const now = Date.now();
-    const several = now - this.lastHeldAt < 60_000;
-    this.lastHeldAt = now;
+    this.held.push(target);
+  }
+
+  private showHeld() {
+    const held = this.held;
+    this.held = [];
+    this.showHeldTimer = null;
     this.app.setting.close();
-    void this.openReview(several ? null : target);
+    void this.openReview(held.length === 1 ? (held[0] ?? null) : null);
   }
 
   async openReview(
