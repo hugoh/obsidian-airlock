@@ -73,9 +73,10 @@ export class AirlockSettingTab extends PluginSettingTab {
                 .setTooltip(
                   `Airlock only takes updates from ${pinned}. Forget it if the plugin moved.`,
                 )
-                .onClick(async () => {
-                  await this.plugin.forgetRepo(id);
-                  button.setButtonText("Forgotten").setDisabled(true);
+                .onClick(() => {
+                  void this.plugin.forgetRepo(id).then(() => {
+                    button.setButtonText("Forgotten").setDisabled(true);
+                  });
                 }),
             );
           }
@@ -159,15 +160,14 @@ export class AirlockSettingTab extends PluginSettingTab {
                     .setValue(
                       (id && this.app.secretStorage.getSecret(id)) || "",
                     )
-                    .onChange(async (value) => {
+                    .onChange((value) => {
                       this.app.secretStorage.setSecret(
                         TOKEN_SECRET,
                         value.trim(),
                       );
-                      await this.plugin.updateSettings({
-                        tokenSecret: TOKEN_SECRET,
-                      });
-                      validateSoon();
+                      void this.plugin
+                        .updateSettings({ tokenSecret: TOKEN_SECRET })
+                        .then(() => validateSoon());
                     });
                 })
                 .addExtraButton((button) =>

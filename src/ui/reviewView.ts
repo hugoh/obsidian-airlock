@@ -197,9 +197,9 @@ export class ReviewView extends ItemView {
         b
           .setButtonText("Check now")
           .setDisabled(this.plugin.progress !== null)
-          .onClick(async () => {
+          .onClick(() => {
             b.setDisabled(true);
-            await this.plugin.checkWithFeedback();
+            void this.plugin.checkWithFeedback();
           }),
       );
     const ready = this.plugin.readyCount();
@@ -211,10 +211,11 @@ export class ReviewView extends ItemView {
           b
             .setButtonText("Install all ready")
             .setCta()
-            .onClick(async () => {
+            .onClick(() => {
               b.setDisabled(true);
-              await this.plugin.installReady((text) => b.setButtonText(text));
-              this.refresh();
+              void this.plugin
+                .installReady((text) => b.setButtonText(text))
+                .then(() => this.refresh());
             }),
         );
     }
