@@ -215,7 +215,9 @@ export class ReviewView extends ItemView {
             .onClick(() => {
               b.setDisabled(true);
               void this.plugin
-                .installReady((text) => b.setButtonText(text))
+                .installReady((text) => {
+                  b.setButtonText(text);
+                })
                 .then(() => this.refresh());
             }),
         );
