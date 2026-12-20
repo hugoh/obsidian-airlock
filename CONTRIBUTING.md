@@ -19,6 +19,6 @@ hk check --all             # linters, typecheck, unit tests
 
 ## Releasing
 
-Releases are driven by release-please. Merging its release PR tags the version and opens a draft; the `publish` job in `.github/workflows/ci.yml` builds, attests the assets, uploads them and only then publishes the draft.
+Releases are driven by release-please. Merging its release PR tags the version and opens a draft; in `.github/workflows/ci.yml`, the `build` job builds the assets, and the `publish` job attests them, uploads them and only then publishes the draft. They are separate so that no dependency runs in the job that can sign.
 
 The workflow needs the repository variable `RELEASE_APP_CLIENT_ID` and the secret `RELEASE_APP_PRIVATE_KEY`.

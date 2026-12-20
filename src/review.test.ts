@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { compareUrl, lineKind, notesBetween, shippedDiff } from "./review";
+import {
+  compareUrl,
+  lineKind,
+  missingFilesWarning,
+  notesBetween,
+  shippedDiff,
+  showHidden,
+} from "./review";
 import type { Release } from "./types";
 
 const release = (tag: string, over: Partial<Release> = {}): Release => ({
@@ -47,6 +54,28 @@ describe("lineKind", () => {
   ])("%s", (line, kind) => {
     expect(lineKind(line)).toBe(kind);
   });
+});
+
+describe("showHidden", () => {
+  test.each([
+    ["right-to-left override", "a\u202eb", "a<U+202E>b"],
+    ["zero-width space", "a\u200bb", "a<U+200B>b"],
+    ["Hangul filler", "a\u3164b", "a<U+3164>b"],
+    ["variation selector", "a\u{e0101}b", "a<U+E0101>b"],
+    ["carriage return inside a line", "a\rb", "a<U+000D>b"],
+  ])("spells out a %s", (_what, text, shown) => {
+    expect(showHidden(text)).toBe(shown);
+  });
+
+  test("leaves visible text, tabs and Windows line endings alone", () => {
+    const text = "+\tconst é = '日本';\r";
+    expect(showHidden(text)).toBe(text);
+  });
+});
+
+test("says when GitHub may have left files out of a comparison", () => {
+  expect(missingFilesWarning(299)).toBeNull();
+  expect(missingFilesWarning(300)).toContain("300");
 });
 
 describe("shippedDiff", () => {

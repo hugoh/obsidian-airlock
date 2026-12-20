@@ -80,6 +80,30 @@ describe("settings changed on disk by sync", () => {
     });
   });
 
+  test("never drop a pinned repository the other device did not know", async () => {
+    const { plugin, sync } = make();
+    await plugin.updateSettings({
+      repos: { x: "o/x" },
+      repoIds: { x: "1/1" },
+    });
+    sync({ repos: { y: "o/y" }, repoIds: { y: "2/2" } });
+    await plugin.onExternalSettingsChange();
+    expect(plugin.settings.repos).toEqual({ x: "o/x", y: "o/y" });
+    expect(plugin.settings.repoIds).toEqual({ x: "1/1", y: "2/2" });
+  });
+
+  test("forget a repository that was forgotten on the other device", async () => {
+    const pins = { repos: { x: "o/x" }, repoIds: { x: "1/1" } };
+    const [here, there] = [make(), make()];
+    await here.plugin.updateSettings(pins);
+    await there.plugin.updateSettings(pins);
+    await there.plugin.forgetRepo("x");
+    here.sync(there.disk());
+    await here.plugin.onExternalSettingsChange();
+    expect(here.plugin.settings.repos.x).toBeFalsy();
+    expect(here.plugin.settings.repoIds.x).toBeFalsy();
+  });
+
   test.each([null, "garbage"])(
     "are ignored when data.json is %p",
     async (data) => {
@@ -468,9 +492,15 @@ describe("results version", () => {
 describe("forgetting a pinned repository", () => {
   test("lets the plugin update from another repository", async () => {
     const { plugin } = make();
-    await plugin.updateSettings({ repos: { a: "o/a", b: "o/b" } });
+    await plugin.updateSettings({
+      repos: { a: "o/a", b: "o/b" },
+      repoIds: { a: "1/1", b: "2/2" },
+    });
     await plugin.forgetRepo("a");
-    expect(plugin.settings.repos).toEqual({ b: "o/b" });
+    expect(plugin.settings.repos.a).toBeFalsy();
+    expect(plugin.settings.repoIds.a).toBeFalsy();
+    expect(plugin.settings.repos.b).toBe("o/b");
+    expect(plugin.settings.repoIds.b).toBe("2/2");
   });
 });
 
@@ -489,6 +519,7 @@ describe("a theme update without a release", () => {
       "manifest.json": JSON.stringify({ name: "Ink", version: "1.1.0" }),
       "theme.css": "new{}",
     };
+    const github = { id: 1, owner: { id: 2 } };
     const css = {
       themes: { Ink: { version: "1.0.0" } },
       oldThemes: [],
@@ -522,6 +553,13 @@ describe("a theme update without a release", () => {
         },
       },
       http: async (url: string) => {
+        if (url === "https://api.github.com/repos/o/ink") {
+          return {
+            status: 200,
+            headers: {},
+            body: enc(JSON.stringify(github)),
+          };
+        }
         const path = url.match(
           /raw\.githubusercontent\.com\/o\/ink\/HEAD\/(.+)$/,
         )?.[1];
@@ -531,7 +569,7 @@ describe("a theme update without a release", () => {
           : { status: 200, headers: {}, body: enc(body) };
       },
     });
-    return { plugin, fs, head, css };
+    return { plugin, fs, head, css, github };
   }
 
   test("is held, then installs exactly the files that were approved", async () => {
@@ -554,6 +592,30 @@ describe("a theme update without a release", () => {
     expect(css.updates).toEqual({});
     expect(css.reads).toBe(1);
     expect(plugin.settings.repos["theme:Ink"]).toBe("o/ink");
+    expect(plugin.settings.repoIds["theme:Ink"]).toBe("1/2");
+  });
+
+  test("says when the repository changed owner, until that is approved", async () => {
+    const { plugin, github } = theme();
+    await plugin.installThemeUpdate(info, "1.1.0");
+    github.owner.id = 3;
+    const moved = await plugin.installThemeUpdate(info, "1.1.0");
+    expect(moved.assessment.reasons.join(" ")).toContain("changed owner");
+
+    await plugin.installThemeUpdate(info, "1.1.0", {
+      digests: moved.assessment.digests,
+      override: true,
+    });
+    expect(plugin.settings.repoIds["theme:Ink"]).toBe("1/3");
+    const after = await plugin.installThemeUpdate(info, "1.1.0");
+    expect(after.assessment.reasons.join(" ")).not.toContain("changed owner");
+  });
+
+  test("is identified even if its name was pinned by an earlier version", async () => {
+    const { plugin } = theme();
+    await plugin.updateSettings({ repos: { "theme:Ink": "o/ink" } });
+    await plugin.installThemeUpdate(info, "1.1.0");
+    expect(plugin.settings.repoIds["theme:Ink"]).toBe("1/2");
   });
 
   test("does not install files that changed after they were approved", async () => {

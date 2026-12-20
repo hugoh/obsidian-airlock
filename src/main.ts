@@ -287,6 +287,9 @@ export default class AirlockPlugin extends Plugin {
         ...new Set([...names, ...(incoming.attested[id] ?? [])]),
       ];
     }
+    const { repos, repoIds } = this.settings;
+    incoming.repos = { ...repos, ...incoming.repos };
+    incoming.repoIds = { ...repoIds, ...incoming.repoIds };
     this.settings = incoming;
     this.renderBadges();
   }
@@ -312,11 +315,15 @@ export default class AirlockPlugin extends Plugin {
       },
       attestedMemory: () => this.settings.attested[key] ?? [],
       remember: (names) => this.rememberAttested(key, names),
-      pinRepo: async (repo) => {
-        const pinned = this.settings.repos[key];
-        if (pinned) return pinned;
-        await this.pin(key, repo);
-        return repo;
+      repoId: (repo) => this.github.repoId(repo),
+      pinRepo: async (repo, id) => {
+        const { repos, repoIds } = this.settings;
+        const pinned = { repo: repos[key] || repo, id: repoIds[key] || id };
+        const same = pinned.repo.toLowerCase() === repo.toLowerCase();
+        if (same && !(repos[key] && repoIds[key])) {
+          await this.pin(key, pinned.repo, pinned.id);
+        }
+        return pinned;
       },
       now: () => Date.now(),
       appVersion: apiVersion,
@@ -325,15 +332,16 @@ export default class AirlockPlugin extends Plugin {
     };
   }
 
-  private pin(id: string, repo: string) {
+  private pin(id: string, repo: string, repoId = "") {
     return this.updateSettings({
       repos: { ...this.settings.repos, [id]: repo },
+      repoIds: { ...this.settings.repoIds, [id]: repoId },
     });
   }
 
+  /** Left empty rather than removed, so that syncing tells it from a device that never had the pin. */
   forgetRepo(id: string) {
-    const { [id]: _forgotten, ...repos } = this.settings.repos;
-    return this.updateSettings({ repos });
+    return this.pin(id, "");
   }
 
   private async rememberAttested(id: string, names: string[]) {
@@ -456,7 +464,7 @@ export default class AirlockPlugin extends Plugin {
       .filter(([, status]) => status === "valid" || status === "present")
       .map(([name]) => name);
     await this.rememberAttested(key, attested);
-    await this.pin(key, info.repo);
+    await this.pin(key, info.repo, assessment.repoId);
     delete css.updates[info.name];
     await css.readThemes();
     this.pending = this.pending.filter((p) => !(p.theme && p.id === info.name));
@@ -662,7 +670,7 @@ export default class AirlockPlugin extends Plugin {
       .filter(([, status]) => status === "valid" || status === "present")
       .map(([name]) => name);
     await this.rememberAttested(id, attested);
-    await this.pin(id, repo);
+    await this.pin(id, repo, assessment.repoId);
     delete this.manager.updates[id];
     await this.manager.loadManifest(dir);
     this.pending = this.pending.filter((p) => p.id !== id);

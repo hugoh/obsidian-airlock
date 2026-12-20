@@ -68,7 +68,8 @@ async function deps(world: World): Promise<ThemeDeps> {
     readLocal: async () => null,
     attestedMemory: () => [],
     remember: async () => {},
-    pinRepo: async (repo) => world.pinned ?? repo,
+    repoId: async () => "1/1",
+    pinRepo: async (repo, id) => ({ repo: world.pinned ?? repo, id }),
     now: () => NOW,
     appVersion: "1.15.1",
     minAgeMs: 7 * DAY,
@@ -90,7 +91,7 @@ describe("a theme update with a release", () => {
         releases: {
           "1.1.0": { "manifest.json": manifest("1.1.0"), "theme.css": "b{}" },
         },
-        attested: ["b{}"],
+        attested: ["b{}", manifest("1.1.0")],
       }),
     );
     expect(a.status).toBe("ready");

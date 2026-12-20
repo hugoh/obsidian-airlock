@@ -18,6 +18,11 @@ export interface Installed {
   kind?: Kind;
 }
 
+export interface PinnedRepo {
+  repo: string;
+  id: string;
+}
+
 export interface Deps {
   releases(repo: string): Promise<Release[]>;
   releaseByTag(repo: string, tag: string): Promise<Release | null>;
@@ -32,8 +37,10 @@ export interface Deps {
   readLocal(name: string): Promise<Uint8Array | null>;
   attestedMemory(): string[];
   remember(attested: string[]): Promise<void>;
-  /** The repository this plugin's updates have come from so far; `repo` becomes it if there is none. */
-  pinRepo(repo: string): Promise<string>;
+  /** Identifies the repository and its owner, whatever they are called now. */
+  repoId(repo: string): Promise<string>;
+  /** The repository this plugin's updates have come from so far; this one becomes it if there is none. */
+  pinRepo(repo: string, id: string): Promise<PinnedRepo>;
   now(): number;
   appVersion: string;
   minAgeMs: number;
@@ -48,6 +55,7 @@ export interface Assessment {
   readyAt: number | null;
   attestations: Record<string, AssetStatus>;
   digests: Record<string, string>;
+  repoId?: string;
   /** Present only when every file was downloaded and passed integrity checks. */
   files?: Record<string, Uint8Array>;
 }
@@ -128,10 +136,17 @@ export const errorMessage = (e: unknown) =>
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
-export function repoChangeReason(repo: string, pinned: string): string | null {
-  return pinned.toLowerCase() === repo.toLowerCase()
+export function repoChangeReason(
+  repo: string,
+  id: string,
+  pinned: PinnedRepo,
+): string | null {
+  if (pinned.repo.toLowerCase() !== repo.toLowerCase()) {
+    return `this update comes from ${repo}, but this plugin used to update from ${pinned.repo}. If the plugin moved, forget the old repository in Airlock's settings`;
+  }
+  return pinned.id === id
     ? null
-    : `this update comes from ${repo}, but this plugin used to update from ${pinned}. If the plugin moved, forget the old repository in Airlock's settings`;
+    : `${repo} changed owner, or is a new repository with the same name. If you trust it, forget the old repository in Airlock's settings`;
 }
 
 /**
@@ -150,6 +165,7 @@ export async function assess(
 ): Promise<Assessment> {
   const kind = plugin.kind ?? PLUGIN;
   let release: Release | null;
+  let repoId: string;
   const files: Record<string, Uint8Array> = {};
   const digests: Record<string, string> = {};
   let skipped = false;
@@ -158,6 +174,7 @@ export async function assess(
     release = await deps.releaseByTag(plugin.repo, tag);
     if (!release)
       return failed(tag, "blocked", `${plugin.repo} has no release ${tag}`);
+    repoId = await deps.repoId(plugin.repo);
     const installable = release.assets.filter((a) =>
       kind.files.includes(a.name),
     );
@@ -263,8 +280,8 @@ export async function assess(
   const readyAt = date === null ? null : date + deps.minAgeMs;
   const tooNew = readyAt === null || readyAt > deps.now();
   const refusals: string[] = [];
-  const pinned = await deps.pinRepo(plugin.repo);
-  const moved = repoChangeReason(plugin.repo, pinned);
+  const pinned = await deps.pinRepo(plugin.repo, repoId);
+  const moved = repoChangeReason(plugin.repo, repoId, pinned);
   if (moved) refusals.push(moved);
   if (release.prerelease) refusals.push(`${tag} is marked as a prerelease`);
   if (compareVersions(tag, plugin.version) <= 0) {
@@ -298,6 +315,7 @@ export async function assess(
     readyAt,
     attestations,
     digests,
+    repoId,
     ...(!skipped && { files }),
   };
 }

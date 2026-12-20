@@ -120,10 +120,8 @@ export function decide(
         (mode === "warn" ? warn : block).push(
           `${name} has no attestation, but the installed version did`,
         );
-      } else if (name === primary) {
-        (mode === "require" ? block : warn).push(
-          `${primary} has no attestation`,
-        );
+      } else {
+        (mode === "require" ? block : warn).push(`${name} has no attestation`);
       }
     }
   }

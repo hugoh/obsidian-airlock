@@ -121,7 +121,9 @@ async function fromDefaultBranch(
 ): Promise<Assessment> {
   let manifest: Uint8Array;
   let css: Uint8Array;
+  let repoId: string;
   try {
+    repoId = await deps.repoId(info.repo);
     if (version === null) {
       // What Obsidian writes for a theme that has no manifest.json.
       css = await deps.raw(info.repo, "obsidian.css");
@@ -166,13 +168,15 @@ async function fromDefaultBranch(
     ]);
   }
   const reasons = [NO_RELEASE];
-  const moved = repoChangeReason(info.repo, await deps.pinRepo(info.repo));
+  const pinned = await deps.pinRepo(info.repo, repoId);
+  const moved = repoChangeReason(info.repo, repoId, pinned);
   if (moved) reasons.unshift(moved);
   const files = { "manifest.json": manifest, "theme.css": css };
-  return held(version, "blocked", reasons, files, {
+  const digests = {
     "manifest.json": await sha256(manifest),
     "theme.css": await sha256(css),
-  });
+  };
+  return { ...held(version, "blocked", reasons, files, digests), repoId };
 }
 
 export interface Change {

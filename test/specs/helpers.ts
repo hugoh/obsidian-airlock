@@ -116,6 +116,9 @@ export async function publish(scenario: Scenario) {
           body: enc(files[url.slice(base.length)] ?? ""),
         };
       }
+      if (/^https:\/\/api\.github\.com\/repos\/[^/]+\/demo$/.test(url)) {
+        return json({ id: 1, owner: { id: 1 } });
+      }
       if (url.endsWith("/releases/tags/2.0.0")) return json(release);
       if (url.includes("/releases?")) return json([release]);
       if (url.includes("/compare/")) {

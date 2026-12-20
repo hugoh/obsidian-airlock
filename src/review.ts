@@ -30,6 +30,25 @@ export function lineKind(line: string) {
   return "context";
 }
 
+const HIDDEN =
+  /(?!\t|\r$)[\p{Cc}\p{Cf}\p{Bidi_Control}\p{Default_Ignorable_Code_Point}]/gu;
+
+/** Spells out the characters that are invisible or reorder a line, which can make code look like other code. */
+export const showHidden = (line: string) =>
+  line.replace(
+    HIDDEN,
+    (c) =>
+      `<U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}>`,
+  );
+
+/** The most files GitHub lists in a comparison. It does not say when there are more. */
+const COMPARE_LIMIT = 300;
+
+export const missingFilesWarning = (files: number) =>
+  files < COMPARE_LIMIT
+    ? null
+    : `GitHub lists at most ${COMPARE_LIMIT} files, so some changes may be missing here. Compare the tags in a clone of the repository to see them all.`;
+
 const FORMAT = {
   js: (code: string) =>
     beautify.js(code.replace(/\n\/\* nosourcemap \*\/$/, ""), {

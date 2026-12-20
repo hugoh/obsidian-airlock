@@ -17,6 +17,8 @@ export interface Settings {
   overrides: Record<string, Override>;
   attested: Record<string, string[]>;
   repos: Record<string, string>;
+  /** What GitHub.repoId() said of each of `repos`. */
+  repoIds: Record<string, string>;
 }
 
 export const DEFAULTS: Settings = {
@@ -31,6 +33,7 @@ export const DEFAULTS: Settings = {
   overrides: {},
   attested: {},
   repos: {},
+  repoIds: {},
 };
 
 export const MODES: Record<AttestationMode, string> = {
@@ -46,6 +49,13 @@ const isMode = (v: unknown): v is AttestationMode =>
 
 const record = (v: unknown) =>
   (typeof v === "object" && v !== null ? v : {}) as Record<string, unknown>;
+
+const strings = (v: unknown) =>
+  Object.fromEntries(
+    Object.entries(record(v)).filter(
+      (e): e is [string, string] => typeof e[1] === "string",
+    ),
+  );
 
 export function normalize(data: unknown): Settings {
   const raw = (data ?? {}) as Record<string, unknown>;
@@ -77,11 +87,8 @@ export function normalize(data: unknown): Settings {
         (e): e is [string, string[]] => Array.isArray(e[1]),
       ),
     ),
-    repos: Object.fromEntries(
-      Object.entries(record(raw.repos)).filter(
-        (e): e is [string, string] => typeof e[1] === "string",
-      ),
-    ),
+    repos: strings(raw.repos),
+    repoIds: strings(raw.repoIds),
   };
 }
 
