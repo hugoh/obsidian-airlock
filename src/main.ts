@@ -538,8 +538,12 @@ export default class AirlockPlugin extends Plugin {
       );
       return;
     }
+    // Updating Airlock starts a new copy, which would not know what this one installs after that.
+    const isSelf = (p: PendingUpdate) => !p.theme && p.id === this.manifest.id;
     const { installed, held, failed } = await installAll(
-      this.pending.filter(isReady),
+      this.pending
+        .filter(isReady)
+        .sort((a, b) => Number(isSelf(a)) - Number(isSelf(b))),
       async (p) =>
         (p.theme
           ? await this.installThemeUpdate(

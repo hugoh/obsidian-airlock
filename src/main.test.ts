@@ -631,6 +631,42 @@ describe("a theme update without a release", () => {
   });
 });
 
+describe("installing all ready updates", () => {
+  const ready = (id: string, theme?: true) => ({
+    id,
+    name: id,
+    repo: `o/${id}`,
+    installed: "1.0.0",
+    latest: "2.0.0",
+    assessment: {
+      version: "2.0.0",
+      status: "ready" as const,
+      reasons: [],
+      readyAt: null,
+      attestations: {},
+      digests: {},
+    },
+    ...(theme && { theme }),
+  });
+
+  test("leaves Airlock for last, as updating it replaces the running copy", async () => {
+    const { plugin } = make();
+    const order: string[] = [];
+    const install = async (name: string) => {
+      order.push(name);
+      return { installed: true, assessment: ready(name).assessment };
+    };
+    Object.assign(plugin, {
+      manifest: { id: "airlock" },
+      pending: [ready("a"), ready("airlock"), ready("b"), ready("Ink", true)],
+      install: (id: string) => install(id),
+      installThemeUpdate: ({ name }: { name: string }) => install(name),
+    });
+    await plugin.installReady();
+    expect(order).toEqual(["a", "b", "Ink", "airlock"]);
+  });
+});
+
 describe("updates the gate holds back", () => {
   globalThis.window ??= globalThis as unknown as Window & typeof globalThis;
   const shown = () => new Promise((resolve) => setTimeout(resolve, 350));
