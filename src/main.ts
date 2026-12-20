@@ -339,6 +339,15 @@ export default class AirlockPlugin extends Plugin {
     });
   }
 
+  /** Installed themes whose updates are tied to a repository. */
+  pinnedThemes(): { key: string; name: string; repo: string }[] {
+    const prefix = themeKey("");
+    return Object.entries(this.settings.repos)
+      .filter(([key, repo]) => key.startsWith(prefix) && repo)
+      .map(([key, repo]) => ({ key, name: key.slice(prefix.length), repo }))
+      .filter(({ name }) => this.themeVersion(name) !== null);
+  }
+
   /** Left empty rather than removed, so that syncing tells it from a device that never had the pin. */
   forgetRepo(id: string) {
     return this.pin(id, "");

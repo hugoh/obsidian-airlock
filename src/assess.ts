@@ -142,7 +142,7 @@ export function repoChangeReason(
   pinned: PinnedRepo,
 ): string | null {
   if (pinned.repo.toLowerCase() !== repo.toLowerCase()) {
-    return `this update comes from ${repo}, but this plugin used to update from ${pinned.repo}. If the plugin moved, forget the old repository in Airlock's settings`;
+    return `this update comes from ${repo}, but updates used to come from ${pinned.repo}. If it moved, forget the old repository in Airlock's settings`;
   }
   return pinned.id === id
     ? null

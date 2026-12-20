@@ -25,6 +25,7 @@ mock.module("obsidian", () => {
 
 const { default: AirlockPlugin } = await import("./main");
 const { normalize } = await import("./settings");
+const { AirlockSettingTab } = await import("./settingsTab");
 const { RateLimitError } = await import("./github");
 
 function make() {
@@ -501,6 +502,52 @@ describe("forgetting a pinned repository", () => {
     expect(plugin.settings.repoIds.a).toBeFalsy();
     expect(plugin.settings.repos.b).toBe("o/b");
     expect(plugin.settings.repoIds.b).toBe("2/2");
+  });
+});
+
+describe("pinned repositories of themes", () => {
+  async function pinned(repos: Record<string, string>) {
+    const { plugin } = make();
+    Object.assign(plugin, {
+      app: {
+        plugins: { manifests: {} },
+        customCss: {
+          themes: { Ink: { version: "1.0.0" } },
+          oldThemes: ["Old"],
+        },
+      },
+    });
+    await plugin.updateSettings({ repos });
+    return plugin;
+  }
+
+  test("are listed for installed themes until forgotten", async () => {
+    const plugin = await pinned({
+      demo: "o/demo",
+      "theme:Ink": "o/ink",
+      "theme:Old": "o/old",
+      "theme:Gone": "o/gone",
+    });
+    expect(plugin.pinnedThemes()).toEqual([
+      { key: "theme:Ink", name: "Ink", repo: "o/ink" },
+      { key: "theme:Old", name: "Old", repo: "o/old" },
+    ]);
+    await plugin.forgetRepo("theme:Ink");
+    expect(plugin.pinnedThemes().map((t) => t.name)).toEqual(["Old"]);
+  });
+
+  test.each([
+    [{ "theme:Ink": "o/ink" }, ["Ink"]],
+    [{ demo: "o/demo" }, undefined],
+  ])("with %p, the settings offer to forget %p", async (repos, names) => {
+    const tab = new AirlockSettingTab({} as never, {} as never);
+    Object.assign(tab, { plugin: await pinned(repos as never) });
+    const groups = tab.getSettingDefinitions() as {
+      heading?: string;
+      items: { name: string }[];
+    }[];
+    const group = groups.find((g) => g.heading === "Theme repositories");
+    expect(group?.items.map((i) => i.name)).toEqual(names as never);
   });
 });
 

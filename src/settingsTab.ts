@@ -2,6 +2,7 @@ import {
   type App,
   debounce,
   PluginSettingTab,
+  type Setting,
   type SettingDefinitionItem,
   type SettingGroupItem,
 } from "obsidian";
@@ -32,6 +33,21 @@ export class AirlockSettingTab extends PluginSettingTab {
     private plugin: AirlockPlugin,
   ) {
     super(app, plugin);
+  }
+
+  private addForgetButton(setting: Setting, key: string, repo: string) {
+    setting.addButton((button) =>
+      button
+        .setButtonText("Forget repository")
+        .setTooltip(
+          `Airlock only takes updates from ${repo}. Forget it if it moved.`,
+        )
+        .onClick(() => {
+          void this.plugin.forgetRepo(key).then(() => {
+            button.setButtonText("Forgotten").setDisabled(true);
+          });
+        }),
+    );
   }
 
   override getSettingDefinitions(): SettingDefinitionItem[] {
@@ -66,21 +82,15 @@ export class AirlockSettingTab extends PluginSettingTab {
                 .onChange((value) => save({ mode: value || undefined })),
             );
           const pinned = this.plugin.settings.repos[id];
-          if (pinned) {
-            setting.addButton((button) =>
-              button
-                .setButtonText("Forget repository")
-                .setTooltip(
-                  `Airlock only takes updates from ${pinned}. Forget it if the plugin moved.`,
-                )
-                .onClick(() => {
-                  void this.plugin.forgetRepo(id).then(() => {
-                    button.setButtonText("Forgotten").setDisabled(true);
-                  });
-                }),
-            );
-          }
+          if (pinned) this.addForgetButton(setting, id, pinned);
         },
+      }));
+    const themes: SettingGroupItem[] = this.plugin
+      .pinnedThemes()
+      .map(({ key, name, repo }) => ({
+        name,
+        desc: repo,
+        render: (setting) => this.addForgetButton(setting, key, repo),
       }));
 
     return [
@@ -212,6 +222,15 @@ export class AirlockSettingTab extends PluginSettingTab {
         ],
       },
       { type: "group", heading: "Per-plugin overrides", items: overrides },
+      ...(themes.length
+        ? [
+            {
+              type: "group" as const,
+              heading: "Theme repositories",
+              items: themes,
+            },
+          ]
+        : []),
     ];
   }
 
