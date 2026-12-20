@@ -184,7 +184,7 @@ export class GitHub {
     { cache = true }: { cache?: boolean } = {},
   ): Promise<T> {
     checkRepo(repo);
-    const url = `https://api.github.com/repos/${repo}/${path}`;
+    const url = `https://api.github.com/repos/${repo}${path && `/${path}`}`;
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
     };
@@ -256,6 +256,20 @@ export class GitHub {
         reason: errorMessage(e),
       };
     }
+  }
+
+  /**
+   * The repository's id and its owner's. A name does not identify it: GitHub
+   * redirects the old name of one that moved, and anyone can take a free name.
+   */
+  async repoId(repo: string): Promise<string> {
+    return this.api(repo, "", (json) => {
+      const { id, owner } = json as { id?: unknown; owner?: { id?: unknown } };
+      if (typeof id !== "number" || typeof owner?.id !== "number") {
+        throw new Error(`GitHub did not identify ${repo}`);
+      }
+      return `${id}/${owner.id}`;
+    });
   }
 
   async releases(repo: string): Promise<Release[]> {

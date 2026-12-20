@@ -38,7 +38,8 @@ function deps(
     readLocal: async () => null,
     attestedMemory: () => [],
     remember: async () => {},
-    pinRepo: async (repo) => repo,
+    repoId: async () => "1/1",
+    pinRepo: async (repo, id) => ({ repo, id }),
     now: () => NOW,
     minAgeMs: 7 * DAY,
     mode: "regressions",
@@ -257,7 +258,7 @@ describe("pluginStatus, for a plugin that used to update from another repository
         [release("1.1.0", 30), old],
         { "1.1.0": "valid" },
         {
-          pinRepo: async () => "original/demo",
+          pinRepo: async (_repo, id) => ({ repo: "original/demo", id }),
         },
       ),
     );

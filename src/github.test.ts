@@ -67,6 +67,17 @@ describe("GitHub", () => {
     ]);
   });
 
+  test("identifies a repository by its id and its owner's, which a name does not", async () => {
+    const { http, calls } = fake(200, { id: 12, owner: { id: 34 } });
+    expect(await gh(http).repoId("o/r")).toBe("12/34");
+    expect(calls[0]?.url).toBe("https://api.github.com/repos/o/r");
+  });
+
+  test("does not take an answer without ids for an identity", async () => {
+    const { http } = fake(200, { message: "?" });
+    await expect(gh(http).repoId("o/r")).rejects.toThrow(/identify/);
+  });
+
   test("sends the token to the API", async () => {
     const { http, calls } = fake(200, []);
     await gh(http, "secret").releases("o/r");

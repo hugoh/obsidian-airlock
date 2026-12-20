@@ -27,6 +27,7 @@ export type StatusDeps = Pick<
   | "minAgeMs"
   | "mode"
   | "checkAttestations"
+  | "repoId"
   | "pinRepo"
 >;
 
@@ -141,7 +142,9 @@ export async function pluginStatus(
     deps,
     kind,
   );
-  const moved = repoChangeReason(plugin.repo, await deps.pinRepo(plugin.repo));
+  const repoId = await deps.repoId(plugin.repo);
+  const pinned = await deps.pinRepo(plugin.repo, repoId);
+  const moved = repoChangeReason(plugin.repo, repoId, pinned);
   if (moved) {
     return {
       installed,
