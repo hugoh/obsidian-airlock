@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.3](https://github.com/hugoh/obsidian-airlock/compare/0.7.2...0.7.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* close the gaps found in a security review ([#39](https://github.com/hugoh/obsidian-airlock/issues/39)) ([db8bc1f](https://github.com/hugoh/obsidian-airlock/commit/db8bc1f6191a915f5c9a4183483490fb7055c768))
+
 ## [0.7.2](https://github.com/hugoh/obsidian-airlock/compare/0.7.1...0.7.2) (2026-12-19)
 
 
