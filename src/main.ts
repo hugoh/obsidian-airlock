@@ -287,6 +287,9 @@ export default class AirlockPlugin extends Plugin {
         ...new Set([...names, ...(incoming.attested[id] ?? [])]),
       ];
     }
+    const { repos, repoIds } = this.settings;
+    incoming.repos = { ...repos, ...incoming.repos };
+    incoming.repoIds = { ...repoIds, ...incoming.repoIds };
     this.settings = incoming;
     this.renderBadges();
   }
@@ -336,10 +339,9 @@ export default class AirlockPlugin extends Plugin {
     });
   }
 
+  /** Left empty rather than removed, so that syncing tells it from a device that never had the pin. */
   forgetRepo(id: string) {
-    const { [id]: _repo, ...repos } = this.settings.repos;
-    const { [id]: _repoId, ...repoIds } = this.settings.repoIds;
-    return this.updateSettings({ repos, repoIds });
+    return this.pin(id, "");
   }
 
   private async rememberAttested(id: string, names: string[]) {

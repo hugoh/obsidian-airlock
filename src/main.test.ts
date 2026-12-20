@@ -80,6 +80,30 @@ describe("settings changed on disk by sync", () => {
     });
   });
 
+  test("never drop a pinned repository the other device did not know", async () => {
+    const { plugin, sync } = make();
+    await plugin.updateSettings({
+      repos: { x: "o/x" },
+      repoIds: { x: "1/1" },
+    });
+    sync({ repos: { y: "o/y" }, repoIds: { y: "2/2" } });
+    await plugin.onExternalSettingsChange();
+    expect(plugin.settings.repos).toEqual({ x: "o/x", y: "o/y" });
+    expect(plugin.settings.repoIds).toEqual({ x: "1/1", y: "2/2" });
+  });
+
+  test("forget a repository that was forgotten on the other device", async () => {
+    const pins = { repos: { x: "o/x" }, repoIds: { x: "1/1" } };
+    const [here, there] = [make(), make()];
+    await here.plugin.updateSettings(pins);
+    await there.plugin.updateSettings(pins);
+    await there.plugin.forgetRepo("x");
+    here.sync(there.disk());
+    await here.plugin.onExternalSettingsChange();
+    expect(here.plugin.settings.repos.x).toBeFalsy();
+    expect(here.plugin.settings.repoIds.x).toBeFalsy();
+  });
+
   test.each([null, "garbage"])(
     "are ignored when data.json is %p",
     async (data) => {
@@ -473,8 +497,10 @@ describe("forgetting a pinned repository", () => {
       repoIds: { a: "1/1", b: "2/2" },
     });
     await plugin.forgetRepo("a");
-    expect(plugin.settings.repos).toEqual({ b: "o/b" });
-    expect(plugin.settings.repoIds).toEqual({ b: "2/2" });
+    expect(plugin.settings.repos.a).toBeFalsy();
+    expect(plugin.settings.repoIds.a).toBeFalsy();
+    expect(plugin.settings.repos.b).toBe("o/b");
+    expect(plugin.settings.repoIds.b).toBe("2/2");
   });
 });
 
