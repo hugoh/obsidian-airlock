@@ -178,6 +178,9 @@ export async function assess(
     const installable = release.assets.filter((a) =>
       kind.files.includes(a.name),
     );
+    if (!installable.some((a) => a.name === kind.primary)) {
+      return failed(tag, "blocked", `the release has no ${kind.primary}`);
+    }
     const huge = installable.find((a) => (a.size ?? 0) > MAX_FILE_BYTES);
     if (huge) {
       return failed(

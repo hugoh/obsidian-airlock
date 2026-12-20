@@ -148,6 +148,14 @@ describe("assess", () => {
     expect((await assess(plugin, "9.9.9", deps)).status).toBe("blocked");
   });
 
+  test("without main.js there is nothing to install, even if the user insists", async () => {
+    const { deps } = await world({ "1.1.0": { daysAgo: 10, files: {} } });
+    const a = await assess(plugin, "1.1.0", deps);
+    expect(a.status).toBe("blocked");
+    expect(a.reasons).toEqual(["the release has no main.js"]);
+    expect(a.files).toBeUndefined();
+  });
+
   test("bytes that do not match GitHub's digest", async () => {
     const { deps, bodies } = await world({
       "1.1.0": { daysAgo: 10, files: js },
