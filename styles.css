@@ -30,6 +30,11 @@
   margin-bottom: var(--size-4-3);
 }
 
+.airlock-version {
+  margin-left: auto;
+  align-self: center;
+}
+
 .airlock-notes {
   user-select: text;
 }
