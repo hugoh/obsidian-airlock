@@ -9,7 +9,6 @@
     "test": "bun test",
     "lint": "eslint --max-warnings 0 .",
     "check": "bun run lint && bun run lint:unresolved-types && bun run knip && bun run typecheck && bun run test && bun run audit && bun run build",
-    "test:unit": "bun test",
     "test:e2e": "bun run build && wdio run ./test/wdio.conf.mts",
     "test:e2e:container": "bash scripts/e2e-container.sh",
     "typecheck": "tsc --noEmit && tsc -p test",

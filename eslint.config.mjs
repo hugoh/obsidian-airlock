@@ -4,7 +4,6 @@ import globals from "globals";
 
 export default defineConfig(
 	globalIgnores([
-    "tests",
 		"node_modules",
 		"src/**/*.test.ts",
 		"test",
@@ -13,7 +12,6 @@ export default defineConfig(
 		"eslint.config.mjs",
 		"esbuild.config.mjs",
 		"scripts",
-		"version-bump.mjs",
 		"package.json",
 		"tsconfig.json",
 		"versions.json",
