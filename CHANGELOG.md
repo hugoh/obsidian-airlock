@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/hugoh/obsidian-airlock/compare/0.7.4...0.8.0) (2026-12-20)
+
+
+### Features
+
+* show the Airlock version beside the Updates and Installed tabs ([#43](https://github.com/hugoh/obsidian-airlock/issues/43)) ([02fd519](https://github.com/hugoh/obsidian-airlock/commit/02fd519bf522f3bf3d2d8a95d4d1350f342f3a37))
+
 ## [0.7.4](https://github.com/hugoh/obsidian-airlock/compare/0.7.3...0.7.4) (2026-12-20)
 
 
