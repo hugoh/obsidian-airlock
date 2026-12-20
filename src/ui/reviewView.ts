@@ -14,7 +14,13 @@ import type AirlockPlugin from "../main";
 import type { PendingUpdate } from "../main";
 import { type NoteBlock, parseNotes, type Span } from "../notes";
 import { readyLabel } from "../readyLabel";
-import { compareUrl, notesBetween, shippedDiff } from "../review";
+import {
+  compareUrl,
+  missingFilesWarning,
+  notesBetween,
+  shippedDiff,
+  showHidden,
+} from "../review";
 import {
   assessTheme,
   NO_RELEASE,
@@ -450,13 +456,15 @@ export class ReviewView extends ItemView {
           installed,
           version,
         );
+        const missing = missingFilesWarning(files.length);
+        if (missing) into.createDiv({ cls: "airlock-warning", text: missing });
         if (files.length === 0)
           into.setText("No source changes between these tags.");
         else addExpandToggle(into);
         for (const file of files) {
           const details = into.createEl("details");
           details.createEl("summary", {
-            text: `${file.filename} (${file.status})`,
+            text: `${showHidden(file.filename)} (${file.status})`,
           });
           if (file.patch) renderPatch(details, file.patch);
           else
