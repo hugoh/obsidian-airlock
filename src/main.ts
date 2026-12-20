@@ -692,7 +692,7 @@ export default class AirlockPlugin extends Plugin {
     await this.pin(id, repo, assessment.repoId);
     delete this.manager.updates[id];
     await this.manager.loadManifest(dir);
-    this.pending = this.pending.filter((p) => p.id !== id);
+    this.pending = this.pending.filter((p) => p.theme || p.id !== id);
     this.changed();
     if (Object.hasOwn(this.manager.plugins, id)) await this.reload(id);
     return { installed: true, assessment };

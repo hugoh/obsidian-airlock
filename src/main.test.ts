@@ -678,6 +678,36 @@ describe("a theme update without a release", () => {
   });
 });
 
+test("installing a plugin keeps the update of a theme with the same name", async () => {
+  const { plugin } = make();
+  const digests = { "main.js": "x" };
+  Object.assign(plugin, {
+    pending: [{ id: "ink" }, { id: "ink", theme: true }],
+    assessVersion: async () => ({
+      status: "ready",
+      digests,
+      attestations: {},
+      files: { "main.js": new Uint8Array() },
+    }),
+    app: {
+      plugins: {
+        manifests: { ink: { dir: "plugins/ink" } },
+        plugins: {},
+        updates: {},
+        loadManifest: async () => {},
+      },
+      saveLocalStorage: () => {},
+      workspace: { getLeavesOfType: () => [] },
+      vault: {
+        adapter: { exists: async () => false, writeBinary: async () => {} },
+      },
+    },
+    renderBadges: () => {},
+  });
+  expect((await plugin.install("ink", "o/ink", "2.0.0")).installed).toBe(true);
+  expect(plugin.pending).toEqual([{ id: "ink", theme: true }] as never);
+});
+
 describe("installing all ready updates", () => {
   const ready = (id: string, theme?: true) => ({
     id,
