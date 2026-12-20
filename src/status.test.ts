@@ -57,6 +57,7 @@ describe("pluginStatus", () => {
       deps([release("1.2.0", 10), release("1.1.0", 30), old], {
         "1.0.0": "valid",
         "1.2.0": "valid",
+        "1.2.0/manifest.json": "valid",
       }),
     );
     expect(s).toEqual({
@@ -135,7 +136,10 @@ describe("pluginStatus", () => {
     const s = await pluginStatus(plugin, deps([release("1.1.0", 30), old], {}));
     expect(s.policy).toEqual({
       state: "met",
-      reasons: ["main.js has no attestation"],
+      reasons: [
+        "main.js has no attestation",
+        "manifest.json has no attestation",
+      ],
     });
   });
 

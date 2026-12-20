@@ -90,7 +90,7 @@ describe("a theme update with a release", () => {
         releases: {
           "1.1.0": { "manifest.json": manifest("1.1.0"), "theme.css": "b{}" },
         },
-        attested: ["b{}"],
+        attested: ["b{}", manifest("1.1.0")],
       }),
     );
     expect(a.status).toBe("ready");

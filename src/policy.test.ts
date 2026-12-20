@@ -152,7 +152,8 @@ describe("decide", () => {
     [["main.js"], { "main.js": "none" }, "block"],
     [[], { "main.js": "invalid" }, "block"],
     [[], { "main.js": "unknown" }, "retry"],
-    [["main.js"], { "main.js": "valid", "manifest.json": "none" }, "allow"],
+    [["main.js"], { "main.js": "valid", "manifest.json": "none" }, "warn"],
+    [[], { "main.js": "valid", "styles.css": "none" }, "warn"],
     [
       ["main.js", "manifest.json"],
       { "main.js": "valid", "manifest.json": "none" },
@@ -181,11 +182,17 @@ describe("decide", () => {
     expect(run("require", [], { "main.js": "none" })).toBe("block");
   });
 
-  test("require mode does not require manifest.json", () => {
-    expect(
-      run("require", [], { "main.js": "valid", "manifest.json": "none" }),
-    ).toBe("allow");
-  });
+  test.each(["manifest.json", "styles.css"])(
+    "require mode blocks an unattested %s next to an attested main.js",
+    (name) => {
+      expect(
+        decide("require", [], { "main.js": "valid", [name]: "none" }),
+      ).toEqual({
+        action: "block",
+        reasons: [`${name} has no attestation`],
+      });
+    },
+  );
 
   describe("when the device cannot verify signatures", () => {
     test("says so", () => {

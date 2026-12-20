@@ -78,7 +78,11 @@ const js = { "main.js": "code" };
 describe("assess", () => {
   test("old enough and attested is ready, with the exact bytes", async () => {
     const { deps } = await world({
-      "1.1.0": { daysAgo: 10, files: js, attested: ["main.js"] },
+      "1.1.0": {
+        daysAgo: 10,
+        files: js,
+        attested: ["main.js", "manifest.json"],
+      },
     });
     const a = await assess(plugin, "1.1.0", deps);
     expect(a.status).toBe("ready");
@@ -568,7 +572,11 @@ describe("download size", () => {
 describe("findUpdate downloads", () => {
   test("only the manifest, when GitHub lists the other files' digests", async () => {
     const w = await world({
-      "1.1.0": { daysAgo: 10, files: js, attested: ["main.js"] },
+      "1.1.0": {
+        daysAgo: 10,
+        files: js,
+        attested: ["main.js", "manifest.json"],
+      },
     });
     const urls: string[] = [];
     const deps = {
