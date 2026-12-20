@@ -80,7 +80,7 @@ function asPublished(data: Uint8Array): Uint8Array {
 const isAttested = (status: AssetStatus) =>
   status === "valid" || status === "present";
 
-export async function baseline(
+async function baseline(
   plugin: Installed,
   deps: Pick<
     Deps,
