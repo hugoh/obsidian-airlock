@@ -273,8 +273,8 @@ export class ReviewView extends ItemView {
     const { plugin } = this;
     if ("theme" in target) {
       const info = target.theme;
-      const installed = plugin.customCss.themes[info.name]?.version;
-      if (installed === undefined) return null;
+      const installed = plugin.themeVersion(info.name);
+      if (installed === null) return null;
       return {
         name: info.name,
         repo: info.repo,

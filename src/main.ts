@@ -441,7 +441,7 @@ export default class AirlockPlugin extends Plugin {
     const dir = `${folder}/${info.name}`;
     const key = themeKey(info.name);
     const assessment = await assessTheme(
-      { name: info.name, version: css.themes[info.name]?.version ?? "0.0.0" },
+      { name: info.name, version: this.themeVersion(info.name) ?? "0.0.0" },
       info,
       version,
       this.themeDeps(info.name),
@@ -478,6 +478,12 @@ export default class AirlockPlugin extends Plugin {
       ...this.depsFor(themeKey(name), dir),
       raw: (repo, path) => this.github.raw(repo, path),
     };
+  }
+
+  /** An old-style theme has no version, and counts as older than any. Null if not installed. */
+  themeVersion(name: string): string | null {
+    const { themes, oldThemes } = this.customCss;
+    return themes[name]?.version ?? (oldThemes.includes(name) ? "0.0.0" : null);
   }
 
   /** Installed themes with a version: an old-style theme has none to compare. */
