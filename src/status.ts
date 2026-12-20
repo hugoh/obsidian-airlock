@@ -1,35 +1,12 @@
-import {
-  baseline,
-  type Deps,
-  type Installed,
-  repoChangeReason,
-} from "./assess";
+import { type Assessment, assess, type Deps, type Installed } from "./assess";
 import {
   type AssetStatus,
   compareVersions,
-  decide,
   newerReleases,
   releaseDate,
 } from "./policy";
 import { NO_RELEASE } from "./themes";
 import { type Kind, PLUGIN, type Release, THEME } from "./types";
-
-export type StatusDeps = Pick<
-  Deps,
-  | "releases"
-  | "releaseByTag"
-  | "trunkVersion"
-  | "status"
-  | "readLocal"
-  | "attestedMemory"
-  | "remember"
-  | "now"
-  | "minAgeMs"
-  | "mode"
-  | "checkAttestations"
-  | "repoId"
-  | "pinRepo"
->;
 
 interface VersionStatus {
   version: string;
@@ -51,11 +28,20 @@ export interface PluginStatus {
   };
 }
 
+const STATES: Record<Assessment["status"], PluginStatus["policy"]["state"]> = {
+  ready: "met",
+  warn: "met",
+  "too-new": "too-new",
+  blocked: "blocked",
+  incompatible: "blocked",
+  retry: "unknown",
+};
+
 async function describe(
   repo: string,
   version: string,
   release: Release | null,
-  deps: StatusDeps,
+  deps: Deps,
   kind: Kind,
 ): Promise<VersionStatus> {
   const digest = release?.assets.find((a) => a.name === kind.primary)?.digest;
@@ -73,7 +59,7 @@ async function describe(
 
 export async function pluginStatus(
   plugin: Installed,
-  deps: StatusDeps,
+  deps: Deps,
 ): Promise<PluginStatus> {
   const kind = plugin.kind ?? PLUGIN;
   const [releases, trunk] = await Promise.all([
@@ -142,51 +128,20 @@ export async function pluginStatus(
     deps,
     kind,
   );
-  const repoId = await deps.repoId(plugin.repo);
-  const pinned = await deps.pinRepo(plugin.repo, repoId);
-  const moved = repoChangeReason(plugin.repo, repoId, pinned);
-  if (moved) {
-    return {
-      installed,
-      newest,
-      beta,
-      policy: { state: "blocked", reasons: [moved] },
-    };
-  }
-  const assets: Record<string, AssetStatus> = {};
-  for (const { name, digest } of candidate.release.assets) {
-    if (!kind.files.includes(name)) continue;
-    if (!deps.checkAttestations) assets[name] = "skipped";
-    else if (name === kind.primary)
-      assets[name] = newest.attestation ?? "unknown";
-    else
-      assets[name] = digest
-        ? await deps.status(plugin.repo, digest)
-        : "unknown";
-  }
-  const before = deps.checkAttestations
-    ? await baseline(plugin, deps)
-    : { attested: deps.attestedMemory(), complete: true };
-  const decision = decide(deps.mode, before.attested, assets, kind.primary);
-  if (!before.complete && decision.action !== "block") {
-    return {
-      installed,
-      newest,
-      beta,
-      policy: {
-        state: "unknown",
-        reasons: ["could not check whether the installed version was attested"],
-      },
-    };
-  }
-  let state: PluginStatus["policy"]["state"] = "met";
-  if (decision.action === "block") state = "blocked";
-  else if (!candidate.oldEnough) state = "too-new";
-  else if (decision.action === "retry") state = "unknown";
+  const { status, reasons } = await assess(
+    plugin,
+    candidate.release.tag,
+    {
+      ...deps,
+      releaseByTag: async (repo, tag) =>
+        releases.find((r) => r.tag === tag) ?? deps.releaseByTag(repo, tag),
+    },
+    { fetchFiles: false },
+  );
   return {
     installed,
     newest,
     beta,
-    policy: { state, reasons: decision.reasons },
+    policy: { state: STATES[status], reasons },
   };
 }

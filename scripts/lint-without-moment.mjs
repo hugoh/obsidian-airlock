@@ -16,9 +16,10 @@ if (!existsSync(installed)) {
 renameSync(installed, hidden);
 let status = 1;
 try {
-  status = spawnSync("bunx", ["eslint", "--max-warnings", "0", "src"], {
-    stdio: "inherit",
-  }).status ?? 1;
+  status =
+    spawnSync("bunx", ["eslint", "--max-warnings", "0", "src"], {
+      stdio: "inherit",
+    }).status ?? 1;
 } finally {
   renameSync(hidden, installed);
 }

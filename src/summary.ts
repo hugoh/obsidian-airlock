@@ -24,7 +24,7 @@ export function checkSummary(result: {
     return n ? `${n} ${label}` : "";
   }).filter(Boolean);
   const lines = [
-    `Airlock: ${counts.join(", ") || "no updates found"} (${checked} plugin${checked === 1 ? "" : "s"} checked)`,
+    `Airlock: ${counts.join(", ") || "no updates found"} (${checked} checked)`,
   ];
   if (skipped.length) {
     lines.push(

@@ -339,6 +339,15 @@ export default class AirlockPlugin extends Plugin {
     });
   }
 
+  /** Installed themes whose updates are tied to a repository. */
+  pinnedThemes(): { key: string; name: string; repo: string }[] {
+    const prefix = themeKey("");
+    return Object.entries(this.settings.repos)
+      .filter(([key, repo]) => key.startsWith(prefix) && repo)
+      .map(([key, repo]) => ({ key, name: key.slice(prefix.length), repo }))
+      .filter(({ name }) => this.themeVersion(name) !== null);
+  }
+
   /** Left empty rather than removed, so that syncing tells it from a device that never had the pin. */
   forgetRepo(id: string) {
     return this.pin(id, "");
@@ -441,7 +450,7 @@ export default class AirlockPlugin extends Plugin {
     const dir = `${folder}/${info.name}`;
     const key = themeKey(info.name);
     const assessment = await assessTheme(
-      { name: info.name, version: css.themes[info.name]?.version ?? "0.0.0" },
+      { name: info.name, version: this.themeVersion(info.name) ?? "0.0.0" },
       info,
       version,
       this.themeDeps(info.name),
@@ -478,6 +487,12 @@ export default class AirlockPlugin extends Plugin {
       ...this.depsFor(themeKey(name), dir),
       raw: (repo, path) => this.github.raw(repo, path),
     };
+  }
+
+  /** An old-style theme has no version, and counts as older than any. Null if not installed. */
+  themeVersion(name: string): string | null {
+    const { themes, oldThemes } = this.customCss;
+    return themes[name]?.version ?? (oldThemes.includes(name) ? "0.0.0" : null);
   }
 
   /** Installed themes with a version: an old-style theme has none to compare. */
@@ -532,8 +547,12 @@ export default class AirlockPlugin extends Plugin {
       );
       return;
     }
+    // Updating Airlock starts a new copy, which would not know what this one installs after that.
+    const isSelf = (p: PendingUpdate) => !p.theme && p.id === this.manifest.id;
     const { installed, held, failed } = await installAll(
-      this.pending.filter(isReady),
+      this.pending
+        .filter(isReady)
+        .sort((a, b) => Number(isSelf(a)) - Number(isSelf(b))),
       async (p) =>
         (p.theme
           ? await this.installThemeUpdate(
@@ -673,7 +692,7 @@ export default class AirlockPlugin extends Plugin {
     await this.pin(id, repo, assessment.repoId);
     delete this.manager.updates[id];
     await this.manager.loadManifest(dir);
-    this.pending = this.pending.filter((p) => p.id !== id);
+    this.pending = this.pending.filter((p) => p.theme || p.id !== id);
     this.changed();
     if (Object.hasOwn(this.manager.plugins, id)) await this.reload(id);
     return { installed: true, assessment };

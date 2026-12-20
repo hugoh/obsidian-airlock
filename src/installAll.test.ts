@@ -29,6 +29,10 @@ describe("installAll", () => {
         return true;
       },
     );
-    expect(result).toEqual({ installed: ["c"], held: ["a"], failed: ["b"] });
+    expect(result).toEqual({
+      installed: ["c"],
+      held: ["a"],
+      failed: ["b (boom)"],
+    });
   });
 });

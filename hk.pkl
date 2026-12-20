@@ -31,7 +31,7 @@ local linters = (common) {
     }
     // unused files, exports and dependencies; see knip.json
     ["knip"] {
-        glob = List("src/**/*.ts", "test/**/*.ts", "tests/**", "scripts/**", "knip.json", "package.json", "bun.lock")
+        glob = List("src/**/*.ts", "test/**/*.ts", "scripts/**", "knip.json", "package.json", "bun.lock")
         check = "bun run knip"
     }
     ["typecheck"] {
@@ -39,7 +39,7 @@ local linters = (common) {
         check = "bun run typecheck"
     }
     ["test"] {
-        glob = List("src/**/*.ts", "tests/**", "test/**/*.ts")
+        glob = List("src/**/*.ts", "test/**/*.ts")
         check = "bun run test"
     }
 }

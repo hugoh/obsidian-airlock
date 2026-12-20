@@ -11,12 +11,12 @@ describe("checkSummary", () => {
     [
       "nothing found",
       { pending: [], errors: [], checked: 8, skipped: [] },
-      "Airlock: no updates found (8 plugins checked)",
+      "Airlock: no updates found (8 checked)",
     ],
     [
       "one plugin",
       { pending: [], errors: [], checked: 1, skipped: [] },
-      "Airlock: no updates found (1 plugin checked)",
+      "Airlock: no updates found (1 checked)",
     ],
     [
       "a mix",
@@ -32,7 +32,7 @@ describe("checkSummary", () => {
         checked: 9,
         skipped: [],
       },
-      "Airlock: 2 ready, 1 too new, 1 blocked, 1 could not be checked (9 plugins checked)",
+      "Airlock: 2 ready, 1 too new, 1 blocked, 1 could not be checked (9 checked)",
     ],
     [
       "plugins outside the directory",
@@ -42,12 +42,12 @@ describe("checkSummary", () => {
         checked: 8,
         skipped: ["Search & Open", "Mine"],
       },
-      "Airlock: no updates found (8 plugins checked)\nNot in the community directory, so not checked: Search & Open, Mine",
+      "Airlock: no updates found (8 checked)\nNot in the community directory, so not checked: Search & Open, Mine",
     ],
     [
       "some plugins failed",
       { pending: [], errors: ["Foo: rate limited"], checked: 3, skipped: [] },
-      "Airlock: no updates found (3 plugins checked)\nFoo: rate limited",
+      "Airlock: no updates found (3 checked)\nFoo: rate limited",
     ],
     [
       "the whole check failed",

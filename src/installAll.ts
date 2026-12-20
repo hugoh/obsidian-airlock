@@ -1,10 +1,12 @@
+import { errorMessage } from "./assess";
+
 export interface InstallAllResult {
   installed: string[];
   held: string[];
   failed: string[];
 }
 
-/** Names, not ids, so the result can go straight into a notice. */
+/** Names, not ids, and why an install failed, so the result can go straight into a notice. */
 export async function installAll<P extends { name: string }>(
   items: P[],
   install: (item: P) => Promise<boolean>,
@@ -15,8 +17,8 @@ export async function installAll<P extends { name: string }>(
     onStep?.(item, done, items.length);
     try {
       ((await install(item)) ? result.installed : result.held).push(item.name);
-    } catch {
-      result.failed.push(item.name);
+    } catch (e) {
+      result.failed.push(`${item.name} (${errorMessage(e)})`);
     }
   }
   return result;

@@ -235,7 +235,8 @@ describe("a theme update without a release", () => {
       "1.1.0",
       await deps({ head, pinned: "old/ink" }),
     );
-    expect(a.reasons[0]).toContain("used to update from old/ink");
+    expect(a.reasons[0]).toContain("used to come from old/ink");
+    expect(a.reasons[0]).not.toContain("plugin");
     expect(a.reasons).toContain(NO_RELEASE);
   });
 });

@@ -148,6 +148,14 @@ describe("assess", () => {
     expect((await assess(plugin, "9.9.9", deps)).status).toBe("blocked");
   });
 
+  test("without main.js there is nothing to install, even if the user insists", async () => {
+    const { deps } = await world({ "1.1.0": { daysAgo: 10, files: {} } });
+    const a = await assess(plugin, "1.1.0", deps);
+    expect(a.status).toBe("blocked");
+    expect(a.reasons).toEqual(["the release has no main.js"]);
+    expect(a.files).toBeUndefined();
+  });
+
   test("bytes that do not match GitHub's digest", async () => {
     const { deps, bodies } = await world({
       "1.1.0": { daysAgo: 10, files: js },
@@ -220,6 +228,22 @@ describe("what the installed version proves", () => {
     });
     local.set("main.js", enc("rewritten beyond recognition"));
     expect((await assess(plugin, "1.1.0", deps)).status).toBe("blocked");
+  });
+
+  test("a file installed as published is looked up once", async () => {
+    const { deps, local } = await world({
+      "1.0.0": { daysAgo: 90, files: { "main.js": "old" } },
+      "1.1.0": next,
+    });
+    local.set("main.js", enc("old\n/* nosourcemap */"));
+    const asked: string[] = [];
+    deps.status = async (_repo, digest) => {
+      asked.push(digest);
+      return "none";
+    };
+    await assess(plugin, "1.1.0", deps);
+    const old = await sha256(enc("old"));
+    expect(asked.filter((digest) => digest === old)).toHaveLength(1);
   });
 
   test("remembered attestations count", async () => {

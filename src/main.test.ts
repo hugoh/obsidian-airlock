@@ -25,6 +25,7 @@ mock.module("obsidian", () => {
 
 const { default: AirlockPlugin } = await import("./main");
 const { normalize } = await import("./settings");
+const { AirlockSettingTab } = await import("./settingsTab");
 const { RateLimitError } = await import("./github");
 
 function make() {
@@ -504,6 +505,52 @@ describe("forgetting a pinned repository", () => {
   });
 });
 
+describe("pinned repositories of themes", () => {
+  async function pinned(repos: Record<string, string>) {
+    const { plugin } = make();
+    Object.assign(plugin, {
+      app: {
+        plugins: { manifests: {} },
+        customCss: {
+          themes: { Ink: { version: "1.0.0" } },
+          oldThemes: ["Old"],
+        },
+      },
+    });
+    await plugin.updateSettings({ repos });
+    return plugin;
+  }
+
+  test("are listed for installed themes until forgotten", async () => {
+    const plugin = await pinned({
+      demo: "o/demo",
+      "theme:Ink": "o/ink",
+      "theme:Old": "o/old",
+      "theme:Gone": "o/gone",
+    });
+    expect(plugin.pinnedThemes()).toEqual([
+      { key: "theme:Ink", name: "Ink", repo: "o/ink" },
+      { key: "theme:Old", name: "Old", repo: "o/old" },
+    ]);
+    await plugin.forgetRepo("theme:Ink");
+    expect(plugin.pinnedThemes().map((t) => t.name)).toEqual(["Old"]);
+  });
+
+  test.each([
+    [{ "theme:Ink": "o/ink" }, ["Ink"]],
+    [{ demo: "o/demo" }, undefined],
+  ])("with %p, the settings offer to forget %p", async (repos, names) => {
+    const tab = new AirlockSettingTab({} as never, {} as never);
+    Object.assign(tab, { plugin: await pinned(repos as never) });
+    const groups = tab.getSettingDefinitions() as {
+      heading?: string;
+      items: { name: string }[];
+    }[];
+    const group = groups.find((g) => g.heading === "Theme repositories");
+    expect(group?.items.map((i) => i.name)).toEqual(names as never);
+  });
+});
+
 describe("a theme update without a release", () => {
   const enc = (s: string) => new TextEncoder().encode(s);
   const dec = (b?: Uint8Array) => new TextDecoder().decode(b);
@@ -628,6 +675,72 @@ describe("a theme update without a release", () => {
     });
     expect(approved.installed).toBe(false);
     expect(dec(fs.get("themes/Ink/theme.css"))).toBe("old{}");
+  });
+});
+
+test("installing a plugin keeps the update of a theme with the same name", async () => {
+  const { plugin } = make();
+  const digests = { "main.js": "x" };
+  Object.assign(plugin, {
+    pending: [{ id: "ink" }, { id: "ink", theme: true }],
+    assessVersion: async () => ({
+      status: "ready",
+      digests,
+      attestations: {},
+      files: { "main.js": new Uint8Array() },
+    }),
+    app: {
+      plugins: {
+        manifests: { ink: { dir: "plugins/ink" } },
+        plugins: {},
+        updates: {},
+        loadManifest: async () => {},
+      },
+      saveLocalStorage: () => {},
+      workspace: { getLeavesOfType: () => [] },
+      vault: {
+        adapter: { exists: async () => false, writeBinary: async () => {} },
+      },
+    },
+    renderBadges: () => {},
+  });
+  expect((await plugin.install("ink", "o/ink", "2.0.0")).installed).toBe(true);
+  expect(plugin.pending).toEqual([{ id: "ink", theme: true }] as never);
+});
+
+describe("installing all ready updates", () => {
+  const ready = (id: string, theme?: true) => ({
+    id,
+    name: id,
+    repo: `o/${id}`,
+    installed: "1.0.0",
+    latest: "2.0.0",
+    assessment: {
+      version: "2.0.0",
+      status: "ready" as const,
+      reasons: [],
+      readyAt: null,
+      attestations: {},
+      digests: {},
+    },
+    ...(theme && { theme }),
+  });
+
+  test("leaves Airlock for last, as updating it replaces the running copy", async () => {
+    const { plugin } = make();
+    const order: string[] = [];
+    const install = async (name: string) => {
+      order.push(name);
+      return { installed: true, assessment: ready(name).assessment };
+    };
+    Object.assign(plugin, {
+      manifest: { id: "airlock" },
+      pending: [ready("a"), ready("airlock"), ready("b"), ready("Ink", true)],
+      install: (id: string) => install(id),
+      installThemeUpdate: ({ name }: { name: string }) => install(name),
+    });
+    await plugin.installReady();
+    expect(order).toEqual(["a", "b", "Ink", "airlock"]);
   });
 });
 

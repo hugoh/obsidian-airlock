@@ -80,7 +80,7 @@ function asPublished(data: Uint8Array): Uint8Array {
 const isAttested = (status: AssetStatus) =>
   status === "valid" || status === "present";
 
-export async function baseline(
+async function baseline(
   plugin: Installed,
   deps: Pick<
     Deps,
@@ -95,15 +95,19 @@ export async function baseline(
     if (attested.has(name)) continue;
     const local = await deps.readLocal(name);
     let status: AssetStatus = "none";
+    let localDigest: string | undefined;
     if (local) {
       const bytes = name === "main.js" ? asPublished(local) : local;
-      status = await deps.status(plugin.repo, await sha256(bytes), problems);
+      localDigest = await sha256(bytes);
+      status = await deps.status(plugin.repo, localDigest, problems);
     }
     if (!isAttested(status)) {
       try {
         published ??= await deps.releaseByTag(plugin.repo, plugin.version);
         const digest = published?.assets.find((a) => a.name === name)?.digest;
-        if (digest) status = await deps.status(plugin.repo, digest, problems);
+        if (digest && digest !== localDigest) {
+          status = await deps.status(plugin.repo, digest, problems);
+        }
       } catch (e) {
         problems.push(errorMessage(e));
         status = "unknown";
@@ -142,7 +146,7 @@ export function repoChangeReason(
   pinned: PinnedRepo,
 ): string | null {
   if (pinned.repo.toLowerCase() !== repo.toLowerCase()) {
-    return `this update comes from ${repo}, but this plugin used to update from ${pinned.repo}. If the plugin moved, forget the old repository in Airlock's settings`;
+    return `this update comes from ${repo}, but updates used to come from ${pinned.repo}. If it moved, forget the old repository in Airlock's settings`;
   }
   return pinned.id === id
     ? null
@@ -178,6 +182,9 @@ export async function assess(
     const installable = release.assets.filter((a) =>
       kind.files.includes(a.name),
     );
+    if (!installable.some((a) => a.name === kind.primary)) {
+      return failed(tag, "blocked", `the release has no ${kind.primary}`);
+    }
     const huge = installable.find((a) => (a.size ?? 0) > MAX_FILE_BYTES);
     if (huge) {
       return failed(

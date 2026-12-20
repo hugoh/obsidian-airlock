@@ -1,11 +1,23 @@
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import type { Deps } from "./assess";
 import type { AssetStatus } from "./policy";
-import { pluginStatus, type StatusDeps } from "./status";
+import { pluginStatus } from "./status";
 import { NO_RELEASE } from "./themes";
 import { type Release, THEME } from "./types";
 
 const DAY = 86_400_000;
 const NOW = Date.parse("2026-06-30T00:00:00Z");
+
+const manifestOf = (tag: string) =>
+  JSON.stringify({
+    id: "demo",
+    name: "Ink",
+    version: tag,
+    minAppVersion: tag === "9.0.0" ? "99.0.0" : "1.0.0",
+  });
+const manifestDigest = (tag: string) =>
+  createHash("sha256").update(manifestOf(tag)).digest("hex");
 
 const release = (tag: string, daysAgo: number): Release => {
   const date = new Date(NOW - daysAgo * DAY).toISOString();
@@ -17,9 +29,9 @@ const release = (tag: string, daysAgo: number): Release => {
     notes: "",
     assets: ["main.js", "manifest.json"].map((name) => ({
       name,
-      url: "u",
+      url: tag,
       updatedAt: date,
-      digest: name === "main.js" ? tag : `${tag}/${name}`,
+      digest: name === "main.js" ? tag : manifestDigest(tag),
     })),
   };
 };
@@ -27,13 +39,15 @@ const release = (tag: string, daysAgo: number): Release => {
 function deps(
   releases: Release[],
   attestations: Record<string, AssetStatus>,
-  over: Partial<StatusDeps> = {},
-): StatusDeps {
+  over: Partial<Deps> = {},
+): Deps {
   return {
     releases: async () => releases,
     releaseByTag: async (_repo, tag) =>
       releases.find((r) => r.tag === tag) ?? null,
     trunkVersion: async () => null,
+    download: async (tag) => new TextEncoder().encode(manifestOf(tag)),
+    appVersion: "1.15.1",
     status: async (_repo, digest) => attestations[digest] ?? "none",
     readLocal: async () => null,
     attestedMemory: () => [],
@@ -58,7 +72,7 @@ describe("pluginStatus", () => {
       deps([release("1.2.0", 10), release("1.1.0", 30), old], {
         "1.0.0": "valid",
         "1.2.0": "valid",
-        "1.2.0/manifest.json": "valid",
+        [manifestDigest("1.2.0")]: "valid",
       }),
     );
     expect(s).toEqual({
@@ -112,6 +126,14 @@ describe("pluginStatus", () => {
   test("newest is too new", async () => {
     const s = await pluginStatus(plugin, deps([release("1.1.0", 2), old], {}));
     expect(s.policy.state).toBe("too-new");
+  });
+
+  test("newest needs a newer Obsidian, so the update check does not offer it", async () => {
+    const s = await pluginStatus(plugin, deps([release("9.0.0", 30), old], {}));
+    expect(s.policy).toEqual({
+      state: "blocked",
+      reasons: ["requires Obsidian 99.0.0"],
+    });
   });
 
   test("attestation disappeared", async () => {
@@ -176,7 +198,7 @@ describe("pluginStatus", () => {
     test("the installed manifest.json was attested and the new one is not", async () => {
       const s = await pluginStatus(
         plugin,
-        deps([next, old], { "1.0.0/manifest.json": "valid" }),
+        deps([next, old], { [manifestDigest("1.0.0")]: "valid" }),
       );
       expect(s.policy.state).toBe("blocked");
     });
@@ -274,9 +296,9 @@ describe("pluginStatus, for a theme", () => {
       ...r,
       assets: ["manifest.json", "theme.css"].map((name) => ({
         name,
-        url: "u",
+        url: tag,
         updatedAt: r.publishedAt,
-        digest: name === "theme.css" ? tag : `${tag}/${name}`,
+        digest: name === "theme.css" ? tag : manifestDigest(tag),
       })),
     };
   };

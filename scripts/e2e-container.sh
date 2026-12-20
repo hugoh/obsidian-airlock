@@ -26,7 +26,9 @@ if [ "$runtime" = container ]; then
 fi
 
 mkdir -p "$cache"
-"$runtime" build --tag "$image" --file test/container/Containerfile test/container
+bun_version=$(sed -n 's/^bun = "\(.*\)"$/\1/p' mise.toml)
+"$runtime" build --tag "$image" --build-arg "BUN_VERSION=$bun_version" \
+  --file test/container/Containerfile test/container
 
 args=(
   --rm --cpus 4 --memory 4G

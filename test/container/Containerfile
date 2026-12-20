@@ -9,8 +9,9 @@ RUN apt-get update \
       libx11-xcb1 libxkbcommon0 libxss1 libxtst6 \
  && rm -rf /var/lib/apt/lists/*
 
-# Keep in step with mise.toml.
-RUN npm install --global bun@1.4.4
+# Passed by scripts/e2e-container.sh, from mise.toml.
+ARG BUN_VERSION
+RUN npm install --global "bun@${BUN_VERSION:?}"
 
 COPY run-e2e.sh /usr/local/bin/run-e2e
 ENTRYPOINT ["run-e2e"]
