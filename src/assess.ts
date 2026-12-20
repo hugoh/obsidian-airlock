@@ -95,15 +95,19 @@ async function baseline(
     if (attested.has(name)) continue;
     const local = await deps.readLocal(name);
     let status: AssetStatus = "none";
+    let localDigest: string | undefined;
     if (local) {
       const bytes = name === "main.js" ? asPublished(local) : local;
-      status = await deps.status(plugin.repo, await sha256(bytes), problems);
+      localDigest = await sha256(bytes);
+      status = await deps.status(plugin.repo, localDigest, problems);
     }
     if (!isAttested(status)) {
       try {
         published ??= await deps.releaseByTag(plugin.repo, plugin.version);
         const digest = published?.assets.find((a) => a.name === name)?.digest;
-        if (digest) status = await deps.status(plugin.repo, digest, problems);
+        if (digest && digest !== localDigest) {
+          status = await deps.status(plugin.repo, digest, problems);
+        }
       } catch (e) {
         problems.push(errorMessage(e));
         status = "unknown";

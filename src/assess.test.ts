@@ -230,6 +230,22 @@ describe("what the installed version proves", () => {
     expect((await assess(plugin, "1.1.0", deps)).status).toBe("blocked");
   });
 
+  test("a file installed as published is looked up once", async () => {
+    const { deps, local } = await world({
+      "1.0.0": { daysAgo: 90, files: { "main.js": "old" } },
+      "1.1.0": next,
+    });
+    local.set("main.js", enc("old\n/* nosourcemap */"));
+    const asked: string[] = [];
+    deps.status = async (_repo, digest) => {
+      asked.push(digest);
+      return "none";
+    };
+    await assess(plugin, "1.1.0", deps);
+    const old = await sha256(enc("old"));
+    expect(asked.filter((digest) => digest === old)).toHaveLength(1);
+  });
+
   test("remembered attestations count", async () => {
     const { deps } = await world({ "1.1.0": next });
     deps.attestedMemory = () => ["main.js"];
