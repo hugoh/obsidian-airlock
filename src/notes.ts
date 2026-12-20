@@ -9,7 +9,9 @@ export type NoteBlock =
   | { kind: "heading"; level: number; inline: Span[] }
   | { kind: "item" | "para"; inline: Span[] };
 
-const INLINE = /\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|`([^`]+)`/g;
+// Neither part of a link may contain its own opening bracket: otherwise a long
+// run of them is scanned to the end of the line from each one.
+const INLINE = /\[([^[\]]+)\]\(([^()\s]+)\)|\*\*([^*]+)\*\*|`([^`]+)`/g;
 
 function parseInline(line: string): Span[] {
   const spans: Span[] = [];

@@ -38,6 +38,17 @@ describe("parseNotes", () => {
     ]);
   });
 
+  test.each(["[", "[a]("])(
+    "stays fast on a long line of %p, which is not a link",
+    (piece) => {
+      const line = piece.repeat(125_000 / piece.length);
+      const start = performance.now();
+      const [block] = parseNotes(line);
+      expect(performance.now() - start).toBeLessThan(1000);
+      expect(block?.inline.map((s) => s.text).join("")).toBe(line);
+    },
+  );
+
   test("leaves raw HTML as text", () => {
     expect(parseNotes("<img src=x>")[0]?.inline).toEqual([
       { text: "<img src=x>" },
