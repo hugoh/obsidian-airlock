@@ -51,3 +51,30 @@ describe("the review page of a theme", () => {
     expect(installed("Gone")).toBeUndefined();
   });
 });
+
+describe("the tab row", () => {
+  test("shows the Airlock version", () => {
+    const created: unknown[] = [];
+    const el = (): object => ({
+      createDiv: el,
+      createSpan: (options: unknown) => created.push(options),
+      createEl: () => ({ toggleClass() {}, addEventListener() {} }),
+    });
+    const view = new ReviewView(
+      {} as never,
+      {
+        manifest: { version: "9.8.7" },
+        tokenWarning: () => null,
+      } as never,
+    );
+    Object.assign(view, { contentEl: el(), page: "installed" });
+    view["status"].render = () => {};
+
+    view["renderPage"]();
+
+    expect(created).toContainEqual({
+      cls: ["airlock-version", "airlock-muted"],
+      text: "Airlock 9.8.7",
+    });
+  });
+});

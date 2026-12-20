@@ -190,6 +190,10 @@ export class ReviewView extends ItemView {
       button.toggleClass("mod-cta", page === this.page);
       button.addEventListener("click", () => this.show(null, page));
     }
+    tabs.createSpan({
+      cls: ["airlock-version", "airlock-muted"],
+      text: `Airlock ${this.plugin.manifest.version}`,
+    });
     if (this.page === "installed")
       this.status.render(this.contentEl.createDiv());
     else this.renderList();
