@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/hugoh/obsidian-airlock/compare/0.8.0...0.9.0) (2026-12-21)
+
+
+### Features
+
+* make ready updates obvious and explain the settings ([#45](https://github.com/hugoh/obsidian-airlock/issues/45)) ([98716f9](https://github.com/hugoh/obsidian-airlock/commit/98716f993fd3c95515cf137e7b6aaf39bcf2d3e8))
+
 ## [0.8.0](https://github.com/hugoh/obsidian-airlock/compare/0.7.4...0.8.0) (2026-12-20)
 
 
