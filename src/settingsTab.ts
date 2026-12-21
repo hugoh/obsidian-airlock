@@ -36,18 +36,19 @@ export class AirlockSettingTab extends PluginSettingTab {
   }
 
   private addForgetButton(setting: Setting, key: string, repo: string) {
-    setting.addButton((button) =>
-      button
-        .setButtonText("Forget repository")
-        .setTooltip(
-          `Airlock only takes updates from ${repo}. Forget it if it moved.`,
-        )
-        .onClick(() => {
-          void this.plugin.forgetRepo(key).then(() => {
-            button.setButtonText("Forgotten").setDisabled(true);
-          });
-        }),
-    );
+    setting.setDesc(repo);
+    const button = setting.descEl.createDiv().createEl("button", {
+      text: "Forget repository",
+      attr: {
+        title: `Airlock only takes updates from ${repo}. Forget it if it moved.`,
+      },
+    });
+    button.addEventListener("click", () => {
+      void this.plugin.forgetRepo(key).then(() => {
+        button.setText("Forgotten");
+        button.disabled = true;
+      });
+    });
   }
 
   override getSettingDefinitions(): SettingDefinitionItem[] {
@@ -83,6 +84,7 @@ export class AirlockSettingTab extends PluginSettingTab {
             );
           const pinned = this.plugin.settings.repos[id];
           if (pinned) this.addForgetButton(setting, id, pinned);
+          else setting.setDesc("No repository pinned yet.");
         },
       }));
     const themes: SettingGroupItem[] = this.plugin
@@ -98,6 +100,10 @@ export class AirlockSettingTab extends PluginSettingTab {
         type: "group",
         heading: "Update policy",
         items: [
+          {
+            name: "How Airlock works",
+            desc: "Airlock checks each plugin and theme update before it installs: it must be old enough, come from the repository it always came from, and pass attestation checks. Updates that pass show as Ready on the Updates page. The rest are held back until they do.",
+          },
           {
             name: "Minimum release age (days)",
             desc: "Updates are held until the release and its files are at least this old.",
@@ -221,13 +227,29 @@ export class AirlockSettingTab extends PluginSettingTab {
           },
         ],
       },
-      { type: "group", heading: "Per-plugin overrides", items: overrides },
+      {
+        type: "group",
+        heading: "Per-plugin overrides",
+        items: [
+          {
+            name: "Override the policy for one plugin",
+            desc: "Set a different minimum age or attestation mode for a plugin. Leave blank to use the defaults above. Forget repository is for a plugin whose repository moved: Airlock only takes updates from the repository it first saw, and forgetting it lets the next update pin the new one.",
+          },
+          ...overrides,
+        ],
+      },
       ...(themes.length
         ? [
             {
               type: "group" as const,
               heading: "Theme repositories",
-              items: themes,
+              items: [
+                {
+                  name: "Pinned theme repositories",
+                  desc: "Airlock only takes updates for a theme from the repository listed here. Forget it only if the theme moved.",
+                },
+                ...themes,
+              ],
             },
           ]
         : []),
