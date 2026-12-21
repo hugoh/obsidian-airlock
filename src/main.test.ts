@@ -9,6 +9,9 @@ import {
 
 mock.module("obsidian", () => {
   class Stub {}
+  class Scope {
+    register() {}
+  }
   return {
     apiVersion: "1.15.1",
     debounce: (fn: unknown) => fn,
@@ -18,6 +21,7 @@ mock.module("obsidian", () => {
     Platform: { isMobile: false },
     Plugin: Stub,
     PluginSettingTab: Stub,
+    Scope,
     Setting: Stub,
     requestUrl: () => Promise.reject(new Error("no network in unit tests")),
   };

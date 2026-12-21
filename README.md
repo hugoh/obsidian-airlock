@@ -16,6 +16,21 @@ Open **Review updates** from the ribbon or the command palette. Its **Installed*
 
 Attestation checks need a GitHub token: add one in the settings, which show whether it works. It needs no permissions: [create one on GitHub](https://github.com/settings/personal-access-tokens/new?name=Airlock&expires_in=365). A token is strongly recommended if you have more than 50 plugins, as GitHub only allows 60 requests an hour without one. Without a token, updates are still held by age and reviewable, attestations are not checked, and updates are blocked for plugins set to **Require attestation** and for plugins Airlock has already seen attested. The token is stored per device.
 
+### Keyboard
+
+The review pages can be driven from the keyboard while their tab is active; press `?` there for the list of keys. Open them from the command palette, or give the **Review updates** command a hotkey.
+
+| Key | Action |
+| --- | --- |
+| `j` / `k` | Next or previous update, or file in **Source changes** |
+| `Enter` | Press the selected button, or open the selected file |
+| `Tab` | Move through every control |
+| `1` `2` `3` | Switch pages or tabs |
+| `Esc` | Back to the list |
+| `r` | Check now |
+| `e` | Expand or collapse all files |
+| `i`, `a` | Select **Install** or **Install all ready**; press `Enter` to confirm |
+
 ## Which updates show up
 
 Airlock checks the installed plugins that are in Obsidian's community directory. Plugins that are not in it, such as ones you installed by hand or with BRAT, are not checked, and the check's summary names them.

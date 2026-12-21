@@ -2,6 +2,9 @@ import { describe, expect, mock, test } from "bun:test";
 
 mock.module("obsidian", () => {
   class Stub {}
+  class Scope {
+    register() {}
+  }
   return {
     apiVersion: "1.15.1",
     debounce: (fn: unknown) => fn,
@@ -11,6 +14,7 @@ mock.module("obsidian", () => {
     Platform: { isMobile: false },
     Plugin: Stub,
     PluginSettingTab: Stub,
+    Scope,
     Setting: Stub,
     requestUrl: () => Promise.reject(new Error("no network in unit tests")),
   };
@@ -58,7 +62,11 @@ describe("the tab row", () => {
     const el = (): object => ({
       createDiv: el,
       createSpan: (options: unknown) => created.push(options),
-      createEl: () => ({ toggleClass() {}, addEventListener() {} }),
+      createEl: () => ({
+        toggleClass() {},
+        addEventListener() {},
+        setAttribute() {},
+      }),
     });
     const view = new ReviewView(
       {} as never,
