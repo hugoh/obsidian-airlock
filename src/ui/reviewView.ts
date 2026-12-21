@@ -263,6 +263,10 @@ export class ReviewView extends ItemView {
             )
             .onClick(() => this.show(targetOf(p, version))),
         );
+      if (status === "ready" || status === "warn") {
+        row.settingEl.addClass("airlock-ready");
+        row.nameEl.createSpan({ cls: "airlock-ready-badge", text: "Ready" });
+      }
       if (p.latest !== version) {
         row.addButton((b) =>
           b

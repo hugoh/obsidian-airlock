@@ -143,3 +143,19 @@
   padding-inline-start: var(--size-4-2);
   white-space: nowrap;
 }
+
+.airlock-ready {
+  border-inline-start: 3px solid var(--text-success);
+  padding-inline-start: var(--size-4-3);
+  background: color-mix(in srgb, var(--text-success) 8%, transparent);
+}
+
+.airlock-ready-badge {
+  margin-inline-start: var(--size-4-2);
+  padding: 0 var(--size-4-2);
+  border-radius: var(--radius-s);
+  background: var(--text-success);
+  color: var(--text-on-accent);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+}

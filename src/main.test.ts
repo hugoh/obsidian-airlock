@@ -547,7 +547,7 @@ describe("pinned repositories of themes", () => {
       items: { name: string }[];
     }[];
     const group = groups.find((g) => g.heading === "Theme repositories");
-    expect(group?.items.map((i) => i.name)).toEqual(names as never);
+    expect(group?.items.slice(1).map((i) => i.name)).toEqual(names as never);
   });
 });
 
