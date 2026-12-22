@@ -4,6 +4,7 @@ import {
   Modal,
   Notice,
   Platform,
+  Scope,
   Setting,
   type WorkspaceLeaf,
 } from "obsidian";
@@ -27,6 +28,7 @@ import {
   type ThemeInfo,
   themeChanges,
 } from "../themes";
+import { focusedKey, focusKey, keepingFocus, keyed, moveFocus } from "./keys";
 import { renderPatch } from "./patch";
 import { renderProgress } from "./progressBar";
 import { StatusTable } from "./statusTable";
@@ -80,6 +82,19 @@ const ATTESTATION_LABELS = {
   skipped: "attestation not checked (no GitHub token)",
 };
 
+const SHORTCUTS = [
+  ["j / k", "Next or previous update, or file in Source changes"],
+  ["Enter", "Press the selected button, or open the selected file"],
+  ["Tab", "Move through every control"],
+  ["1 2 3", "Switch pages or tabs"],
+  ["Esc", "Back to the list"],
+  ["r", "Check now"],
+  ["e", "Expand or collapse all files"],
+  ["i", "Select Install; press Enter to run it"],
+  ["a", "Select Install all ready; press Enter to run it"],
+  ["?", "Show these keys"],
+] as const;
+
 type Tone = "ok" | "warn" | "error";
 
 const ICONS: Record<Tone, string> = { ok: "✓", warn: "⚠", error: "✗" };
@@ -120,6 +135,8 @@ export class ReviewView extends ItemView {
   private generation = 0;
   private page: "updates" | "installed" = "updates";
   private status: StatusTable;
+  /** The item of the list a review was opened from. */
+  private returnTo: string | null = null;
 
   constructor(
     leaf: WorkspaceLeaf,
@@ -127,6 +144,41 @@ export class ReviewView extends ItemView {
   ) {
     super(leaf);
     this.status = new StatusTable(plugin, (target) => this.show(target));
+    this.scope = new Scope(plugin.app?.scope);
+    this.bindKeys(this.scope);
+  }
+
+  private bindKeys(scope: Scope) {
+    const bind = (key: string, action: () => void) =>
+      scope.register([], key, () => {
+        action();
+        return false;
+      });
+    const find = (selector: string) =>
+      this.contentEl.querySelector<HTMLElement>(selector);
+    const press = (key: string) => find(`[data-key="${key}"]`)?.click();
+    // Installing takes a second key press, so that one stray key cannot run new code.
+    const select = (key: string) => void focusKey(this.contentEl, key);
+
+    bind("j", () => moveFocus(this.contentEl, 1));
+    bind("k", () => moveFocus(this.contentEl, -1));
+    for (const n of [1, 2, 3]) {
+      bind(String(n), () =>
+        find(`.airlock-tabs button:nth-of-type(${n})`)?.click(),
+      );
+    }
+    bind("r", () => press("check"));
+    bind("a", () => select("install-all"));
+    bind("i", () => select("install"));
+    bind("e", () => press("expand"));
+    bind("Escape", () => {
+      if (this.target) this.show(null);
+    });
+    // `?` needs Shift on most layouts, so take it with any modifier.
+    scope.register(null, "?", () => {
+      this.showShortcuts();
+      return false;
+    });
   }
 
   override getViewType() {
@@ -147,22 +199,41 @@ export class ReviewView extends ItemView {
   }
 
   show(target: Target | null, page = this.page) {
+    if (target && !this.target) this.returnTo = focusedKey(this.contentEl);
+    const back = !target && this.target ? this.returnTo : null;
+    const key = back ?? focusedKey(this.contentEl);
     this.target = target;
     this.page = page;
     this.render();
+    if (this.app.workspace.getActiveViewOfType(ReviewView) !== this) return;
+    // Without a focused element, the arrow keys would not scroll the page.
+    if (!focusKey(this.contentEl, key)) this.contentEl.focus();
   }
 
   /** A review page is not redrawn when results change: that would download and check the release again. */
   refresh() {
-    if (!this.target) this.render();
+    if (!this.target) keepingFocus(this.contentEl, () => this.render());
   }
 
   private render() {
     const generation = ++this.generation;
     this.contentEl.empty();
     this.contentEl.addClass("airlock-review");
+    this.contentEl.tabIndex = -1;
     if (this.target) void this.renderDetail(this.target, generation);
     else this.renderPage();
+  }
+
+  private showShortcuts() {
+    const modal = new Modal(this.app);
+    modal.setTitle("Keyboard shortcuts");
+    const table = modal.contentEl.createEl("table", { cls: "airlock-keys" });
+    for (const [key, action] of SHORTCUTS) {
+      const row = table.createEl("tr");
+      row.createEl("td").createEl("kbd", { text: key });
+      row.createEl("td", { text: action });
+    }
+    modal.open();
   }
 
   private renderPage() {
@@ -188,15 +259,25 @@ export class ReviewView extends ItemView {
     ] as const) {
       const button = tabs.createEl("button", { text: label });
       button.toggleClass("mod-cta", page === this.page);
+      keyed(button, `page:${page}`);
       button.addEventListener("click", () => this.show(null, page));
     }
     tabs.createSpan({
       cls: ["airlock-version", "airlock-muted"],
       text: `Airlock ${this.plugin.manifest.version}`,
     });
+    this.renderHint();
     if (this.page === "installed")
       this.status.render(this.contentEl.createDiv());
     else this.renderList();
+  }
+
+  private renderHint() {
+    if (Platform.isMobile) return;
+    this.contentEl.createEl("p", {
+      cls: ["airlock-hint", "airlock-muted"],
+      text: "Press ? for keyboard shortcuts",
+    });
   }
 
   private renderList() {
@@ -204,23 +285,23 @@ export class ReviewView extends ItemView {
     new Setting(el)
       .setName("Updates")
       .setHeading()
-      .addButton((b) =>
-        b
-          .setButtonText("Check now")
+      .addButton((b) => {
+        keyed(b.buttonEl, "check");
+        b.setButtonText("Check now")
           .setDisabled(this.plugin.progress !== null)
           .onClick(() => {
             b.setDisabled(true);
             void this.plugin.checkWithFeedback();
-          }),
-      );
+          });
+      });
     const ready = this.plugin.readyCount();
     if (ready > 0) {
       new Setting(el)
         .setName(`${ready} ready to install`)
         .setDesc("Each one is checked again before it is installed.")
-        .addButton((b) =>
-          b
-            .setButtonText("Install all ready")
+        .addButton((b) => {
+          keyed(b.buttonEl, "install-all");
+          b.setButtonText("Install all ready")
             .setCta()
             .onClick(() => {
               b.setDisabled(true);
@@ -229,8 +310,8 @@ export class ReviewView extends ItemView {
                   b.setButtonText(text);
                 })
                 .then(() => this.refresh());
-            }),
-        );
+            });
+        });
     }
     const { progress } = this.plugin;
     if (progress) renderProgress(el, progress);
@@ -256,23 +337,23 @@ export class ReviewView extends ItemView {
       const row = new Setting(el)
         .setName(`${p.name}  ${p.installed} → ${version || "default branch"}`)
         .setDesc(desc.join(" · "))
-        .addButton((b) =>
-          b
-            .setButtonText(
-              p.latest === version ? "Review" : `Review candidate (${version})`,
-            )
-            .onClick(() => this.show(targetOf(p, version))),
-        );
+        .addButton((b) => {
+          keyed(b.buttonEl, `review:${p.name}`, true);
+          b.setButtonText(
+            p.latest === version ? "Review" : `Review candidate (${version})`,
+          ).onClick(() => this.show(targetOf(p, version)));
+        });
       if (status === "ready" || status === "warn") {
         row.settingEl.addClass("airlock-ready");
         row.nameEl.createSpan({ cls: "airlock-ready-badge", text: "Ready" });
       }
       if (p.latest !== version) {
-        row.addButton((b) =>
-          b
-            .setButtonText(`Review latest (${p.latest})`)
-            .onClick(() => this.show(targetOf(p, p.latest))),
-        );
+        row.addButton((b) => {
+          keyed(b.buttonEl, `latest:${p.name}`, true);
+          b.setButtonText(`Review latest (${p.latest})`).onClick(() =>
+            this.show(targetOf(p, p.latest)),
+          );
+        });
       }
     }
   }
@@ -361,6 +442,7 @@ export class ReviewView extends ItemView {
       .setName(`${subject.name}  ${installed} → ${version ?? "default branch"}`)
       .setHeading()
       .addButton((b) => b.setButtonText("Back").onClick(() => this.show(null)));
+    this.renderHint();
     const loading = el.createEl("p", { text: "Downloading and checking…" });
 
     let assessment: Assessment;
@@ -402,6 +484,7 @@ export class ReviewView extends ItemView {
       const safe =
         assessment.status === "ready" || assessment.status === "warn";
       new Setting(el).addButton((b) => {
+        keyed(b.buttonEl, "install");
         b.setButtonText(safe ? "Install" : "Install anyway").onClick(() => {
           if (safe) void this.install(target, subject, assessment, false, b);
           else this.confirm(target, subject, assessment, b);
@@ -471,9 +554,10 @@ export class ReviewView extends ItemView {
         else addExpandToggle(into);
         for (const file of files) {
           const details = into.createEl("details");
-          details.createEl("summary", {
+          const summary = details.createEl("summary", {
             text: `${showHidden(file.filename)} (${file.status})`,
           });
+          keyed(summary, `file:${file.filename}`, true);
           if (file.patch) renderPatch(details, file.patch);
           else
             details.createEl("p", {
@@ -505,8 +589,12 @@ export class ReviewView extends ItemView {
     const list = modal.contentEl.createEl("ul");
     for (const reason of assessment.reasons)
       list.createEl("li", { text: reason });
+    let cancel: HTMLElement | undefined;
     new Setting(modal.contentEl)
-      .addButton((b) => b.setButtonText("Cancel").onClick(() => modal.close()))
+      .addButton((b) => {
+        cancel = b.buttonEl;
+        b.setButtonText("Cancel").onClick(() => modal.close());
+      })
       .addButton((b) =>
         b
           .setButtonText(
@@ -519,6 +607,7 @@ export class ReviewView extends ItemView {
           }),
       );
     modal.open();
+    cancel?.focus();
   }
 
   private async install(
@@ -552,6 +641,7 @@ export class ReviewView extends ItemView {
 
 function addExpandToggle(container: HTMLElement) {
   const button = container.createEl("button");
+  keyed(button, "expand");
   const all = () => Array.from(container.querySelectorAll("details"));
   const allOpen = () => all().every((d) => d.open);
   const label = () => button.setText(allOpen() ? "Collapse all" : "Expand all");

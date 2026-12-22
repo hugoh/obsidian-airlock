@@ -5,6 +5,7 @@ import type { AssetStatus } from "../policy";
 import { runPool } from "../pool";
 import type { PluginStatus } from "../status";
 import type { ThemeInfo } from "../themes";
+import { keepingFocus, keyed } from "./keys";
 import { renderProgress, type TimedProgress } from "./progressBar";
 import type { Target } from "./reviewView";
 
@@ -169,18 +170,21 @@ export class StatusTable {
 
   private draw() {
     const el = this.container;
-    if (!el) return;
+    if (el) keepingFocus(el, () => this.redraw(el));
+  }
+
+  private redraw(el: HTMLElement) {
     el.empty();
     new Setting(el)
       .setDesc(
         "Attestations are for main.js, or theme.css for a theme, as published in each release. Policy is whether the files of the newest version pass your minimum age and attestation settings.",
       )
-      .addButton((b) =>
-        b
-          .setButtonText("Refresh")
+      .addButton((b) => {
+        keyed(b.buttonEl, "check");
+        b.setButtonText("Refresh")
           .setDisabled(this.progress !== null)
-          .onClick(() => void this.plugin.checkWithFeedback()),
-      );
+          .onClick(() => void this.plugin.checkWithFeedback());
+      });
     if (this.progress) renderProgress(el, this.progress);
     const entries = [...this.rows.values()];
     const themes = entries.filter((e) => e.theme);
@@ -261,9 +265,9 @@ export class StatusTable {
         const target: Target = theme
           ? { theme: { name: id, repo: row.repo }, version: beta }
           : { id, repo: row.repo, version: beta };
-        note
-          .createEl("button", { text: "Review" })
-          .addEventListener("click", () => this.review(target));
+        const button = note.createEl("button", { text: "Review" });
+        keyed(button, `beta:${theme ? "theme:" : ""}${id}`, true);
+        button.addEventListener("click", () => this.review(target));
       }
     }
   }

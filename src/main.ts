@@ -638,6 +638,7 @@ export default class AirlockPlugin extends Plugin {
       await leaf.setViewState({ type: REVIEW_VIEW, active: true });
     }
     await workspace.revealLeaf(leaf);
+    workspace.setActiveLeaf(leaf, { focus: true });
     if (leaf.view instanceof ReviewView) leaf.view.show(target, page);
   }
 
