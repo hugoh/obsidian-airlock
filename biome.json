@@ -7,6 +7,12 @@
   },
   "overrides": [
     {
+      "includes": ["src/**/*.test.ts"],
+      "linter": {
+        "rules": { "complexity": { "useLiteralKeys": "off" } }
+      }
+    },
+    {
       "includes": ["test/**"],
       "linter": {
         "rules": { "suspicious": { "noExplicitAny": "off" } }
