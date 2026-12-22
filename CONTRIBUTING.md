@@ -19,6 +19,6 @@ hk check --all             # linters, typecheck, unit tests
 
 ## Releasing
 
-Releases are driven by release-please. Merging its release PR tags the version and opens a draft; in `.github/workflows/ci.yml`, the `build` job builds the assets, and the `publish` job attests them, uploads them and only then publishes the draft. They are separate so that no dependency runs in the job that can sign.
+Merging a `feat`, `fix`, `perf` or breaking change into `main` releases it. In `.github/workflows/ci.yml`, `version` picks the number, `build` builds the assets, `tag` commits `manifest.json` and `package.json` and tags that commit, and `publish` attests and uploads the assets. They are separate so that no dependency runs in a job that can push or sign.
 
-The workflow needs the repository variable `RELEASE_APP_CLIENT_ID` and the secret `RELEASE_APP_PRIVATE_KEY`.
+`tag` uses the `release` environment, limited to `main`, and its secret `OBSIDIAN_RELEASE_PRIVATE_KEY`, the key of the app allowed to push there.
