@@ -720,6 +720,62 @@ test("installing a plugin keeps the update of a theme with the same name", async
   expect(plugin.pending).toEqual([{ id: "ink", theme: true }] as never);
 });
 
+describe("after an update without an attestation", () => {
+  async function remembered(
+    status: string,
+    approval?: { digests: Record<string, string>; override: boolean },
+  ) {
+    const { plugin } = make();
+    plugin.settings.attested = { demo: ["main.js", "manifest.json"] };
+    const digests = { "main.js": "x" };
+    Object.assign(plugin, {
+      manifest: { id: "airlock" },
+      assessVersion: async () => ({
+        status: approval?.override ? "blocked" : "warn",
+        digests,
+        attestations: { "main.js": status },
+        files: { "main.js": new Uint8Array() },
+      }),
+      renderBadges: () => {},
+      app: {
+        plugins: {
+          manifests: { demo: { dir: "plugins/demo" } },
+          plugins: {},
+          updates: {},
+          loadManifest: async () => {},
+        },
+        saveLocalStorage: () => {},
+        workspace: { getLeavesOfType: () => [] },
+        vault: {
+          adapter: { exists: async () => false, writeBinary: async () => {} },
+        },
+      },
+    });
+    const result = await plugin.install("demo", "o/demo", "2.0.0", approval);
+    expect(result.installed).toBe(true);
+    return plugin.settings.attested.demo;
+  }
+  const approved = { digests: { "main.js": "x" }, override: true };
+
+  test.each(["none", "invalid"])(
+    "installed anyway (%p), the next one is not expected to have it",
+    async (status) => {
+      expect(await remembered(status, approved)).toEqual(["manifest.json"]);
+    },
+  );
+
+  test.each(["unknown", "skipped"])(
+    "that could not be checked (%p), it still is",
+    async (status) => {
+      expect(await remembered(status, approved)).toContain("main.js");
+    },
+  );
+
+  test("installed without a confirmation, it still is", async () => {
+    expect(await remembered("none")).toContain("main.js");
+  });
+});
+
 describe("an update Obsidian does not start", () => {
   const enc = (text: string) => new TextEncoder().encode(text);
   function running(refused: string[]) {

@@ -374,6 +374,31 @@ export default class AirlockPlugin extends Plugin {
     });
   }
 
+  /**
+   * Remembers which installed files are attested. Someone who installed a held
+   * update without an attestation accepted that: it is what later updates are
+   * compared with, so those files are no longer expected to have one.
+   */
+  private async recordAttested(
+    id: string,
+    { files = {}, attestations }: Assessment,
+    approval?: Approval,
+  ) {
+    const known = new Set(this.settings.attested[id]);
+    for (const name of Object.keys(files)) {
+      const status = attestations[name] ?? "none";
+      if (status === "valid" || status === "present") known.add(name);
+      else if (
+        approval?.override &&
+        (status === "none" || status === "invalid")
+      )
+        known.delete(name);
+    }
+    await this.updateSettings({
+      attested: { ...this.settings.attested, [id]: [...known] },
+    });
+  }
+
   private async gatedUpdate(repo: string, version: string, id: string) {
     if (!this.loaded) return false;
     if (Platform.isMobile && !this.settings.enableMobile) {
@@ -479,10 +504,7 @@ export default class AirlockPlugin extends Plugin {
     // An old-style theme was a single file; Obsidian removes it too.
     const single = `${folder}/${info.name}.css`;
     if (await adapter.exists(single)) await adapter.remove(single);
-    const attested = Object.entries(assessment.attestations)
-      .filter(([, status]) => status === "valid" || status === "present")
-      .map(([name]) => name);
-    await this.rememberAttested(key, attested);
+    await this.recordAttested(key, assessment, approval);
     await this.pin(key, info.repo, assessment.repoId);
     delete css.updates[info.name];
     await css.readThemes();
@@ -729,10 +751,7 @@ export default class AirlockPlugin extends Plugin {
         `Obsidian did not start ${version}, so the previous version was put back${restored ? "" : ", but it did not start either"}`,
       );
     }
-    const attested = Object.entries(assessment.attestations)
-      .filter(([, status]) => status === "valid" || status === "present")
-      .map(([name]) => name);
-    await this.rememberAttested(id, attested);
+    await this.recordAttested(id, assessment, approval);
     await this.pin(id, repo, assessment.repoId);
     delete this.manager.updates[id];
     this.pending = this.pending.filter((p) => p.theme || p.id !== id);
