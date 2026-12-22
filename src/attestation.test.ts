@@ -95,13 +95,18 @@ describe("assetStatus", () => {
 });
 
 describe("what the attestation claims", () => {
-  test.each(["https://example.com/i-looked-at-this/v1", undefined])(
-    "a signed statement that is not build provenance (%p) does not count",
-    async (predicateType) => {
+  test.each([
+    ["https://example.com/i-looked-at-this/v1", "aa", "none"],
+    ["https://spdx.dev/Document/v2.3", "aa", "none"],
+    ["https://spdx.dev/Document/v2.3", "bb", "invalid"],
+    [undefined, "aa", "invalid"],
+  ] as const)(
+    "a signed statement that is not build provenance (%p, about %p) is %p",
+    async (predicateType, digest, expected) => {
       const payload = new TextEncoder().encode(
         JSON.stringify({
           predicateType,
-          subject: [{ digest: { sha256: "aa" } }],
+          subject: [{ digest: { sha256: digest } }],
         }),
       );
       const status = await assetStatus(
@@ -110,9 +115,27 @@ describe("what the attestation claims", () => {
         async () => [{}],
         async () => ({ kind: "verified", payload }),
       );
-      expect(status).toBe("invalid");
+      expect(status).toBe(expected);
     },
   );
+
+  test("one does not excuse a build attestation that fails", async () => {
+    const payload = new TextEncoder().encode(
+      JSON.stringify({
+        predicateType: "https://spdx.dev/Document/v2.3",
+        subject: [{ digest: { sha256: "aa" } }],
+      }),
+    );
+    let n = 0;
+    const status = await assetStatus(
+      "o/r",
+      "aa",
+      async () => [{}, {}],
+      async () =>
+        n++ === 0 ? { kind: "verified", payload } : { kind: "rejected" },
+    );
+    expect(status).toBe("invalid");
+  });
 });
 
 describe("GitHub's release attestations", () => {

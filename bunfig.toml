@@ -3,6 +3,8 @@ root = "src"
 
 [install]
 # Seconds. Skip versions published less than 7 days ago, indirect dependencies
-# included, so a bad release has time to be pulled before it can ship. For an
-# urgent fix, list the package in minimumReleaseAgeExcludes.
+# included, so a bad release has time to be pulled before it gets into bun.lock.
+# Only applies when Bun picks versions: what bun.lock already lists is installed
+# whatever its age, in CI and in the release build too. For an urgent fix, list
+# the package in minimumReleaseAgeExcludes.
 minimumReleaseAge = 604800

@@ -295,22 +295,17 @@ export class ReviewView extends ItemView {
           });
       });
     const ready = this.plugin.readyCount();
-    if (ready > 0) {
+    const { installing } = this.plugin;
+    if (ready > 0 || installing !== null) {
       new Setting(el)
         .setName(`${ready} ready to install`)
         .setDesc("Each one is checked again before it is installed.")
         .addButton((b) => {
           keyed(b.buttonEl, "install-all");
-          b.setButtonText("Install all ready")
+          b.setButtonText(installing ?? "Install all ready")
             .setCta()
-            .onClick(() => {
-              b.setDisabled(true);
-              void this.plugin
-                .installReady((text) => {
-                  b.setButtonText(text);
-                })
-                .then(() => this.refresh());
-            });
+            .setDisabled(installing !== null)
+            .onClick(() => void this.plugin.installReady());
         });
     }
     const { progress } = this.plugin;
@@ -631,7 +626,8 @@ export class ReviewView extends ItemView {
           ? `Airlock: installed ${subject.name} ${subject.version ?? ""}`.trimEnd()
           : `Airlock did not install ${shown}: the release or its checks changed since you reviewed it.\n${assessment.reasons.join("\n")}`,
       );
-      this.show(installed ? null : target);
+      // Unless they moved on to another page meanwhile.
+      if (this.target === target) this.show(installed ? null : target);
     } catch (e) {
       new Notice(`Airlock: installation failed. ${String(e)}`);
       button.setDisabled(false).setButtonText(label);

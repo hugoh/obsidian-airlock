@@ -406,6 +406,16 @@ describe("findUpdate", () => {
     expect((await findUpdate(plugin, deps))?.assessment.version).toBe("1.3.0");
   });
 
+  test("steps over releases Obsidian will not run", async () => {
+    const { deps } = await world({
+      "1.4.0": { daysAgo: 20, files: js },
+      "1.3.0": { daysAgo: 40, files: js },
+    });
+    deps.isDeprecated = (version) => version === "1.4.0";
+    expect((await assess(plugin, "1.4.0", deps)).status).toBe("incompatible");
+    expect((await findUpdate(plugin, deps))?.assessment.version).toBe("1.3.0");
+  });
+
   test("does not step over a blocked release to an older one", async () => {
     const { deps } = await world({
       "1.0.0": { daysAgo: 90, files: js, attested: ["main.js"] },

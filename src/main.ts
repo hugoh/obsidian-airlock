@@ -33,7 +33,7 @@ import {
   type ThemeDeps,
   type ThemeInfo,
 } from "./themes";
-import { THEME } from "./types";
+import { INSTALLED_FILES, THEME } from "./types";
 import type { TimedProgress } from "./ui/progressBar";
 import { REVIEW_VIEW, ReviewView, type Target } from "./ui/reviewView";
 
@@ -61,6 +61,7 @@ export interface PluginManager {
   loadManifest(dir: string): Promise<void>;
   enablePlugin(id: string): Promise<unknown>;
   disablePlugin(id: string): Promise<unknown>;
+  isDeprecated?(manifest: { id: string; version: string }): boolean;
 }
 
 export interface CustomCss {
@@ -117,6 +118,8 @@ export default class AirlockPlugin extends Plugin {
   private checked = 0;
   checkConcurrency = 4;
   progress: TimedProgress | null = null;
+  /** What "Install all ready" is doing, while it runs. */
+  installing: string | null = null;
   private progressListeners = new Set<(p: TimedProgress | null) => void>();
   private skipped: string[] = [];
   http: Http = async (url, headers) => {
@@ -186,7 +189,9 @@ export default class AirlockPlugin extends Plugin {
 
   override async onload() {
     const uninstall = installGate(this.manager, (repo, version, id) =>
-      this.gated(() => this.gatedUpdate(repo, version, id)),
+      this.gated(this.manager.manifests[id]?.name ?? id, () =>
+        this.gatedUpdate(repo, version, id),
+      ),
     );
     if (uninstall) {
       this.register(uninstall);
@@ -198,7 +203,7 @@ export default class AirlockPlugin extends Plugin {
       );
     }
     const uninstallThemes = installThemeGate(this.customCss, (info, version) =>
-      this.gated(() => this.gatedThemeUpdate(info, version)),
+      this.gated(info.name, () => this.gatedThemeUpdate(info, version)),
     );
     if (uninstallThemes) this.register(uninstallThemes);
     else {
@@ -295,7 +300,12 @@ export default class AirlockPlugin extends Plugin {
   }
 
   deps(plugin: Installed): Deps {
-    return this.depsFor(plugin.id, this.manager.manifests[plugin.id]?.dir);
+    const { id } = plugin;
+    return {
+      ...this.depsFor(id, this.manager.manifests[id]?.dir),
+      isDeprecated: (version) =>
+        this.manager.isDeprecated?.({ id, version }) ?? false,
+    };
   }
 
   /** `key` is where its settings are kept, `dir` where its files are installed. */
@@ -361,6 +371,31 @@ export default class AirlockPlugin extends Plugin {
         ...this.settings.attested,
         [id]: [...new Set([...known, ...names])],
       },
+    });
+  }
+
+  /**
+   * Remembers which installed files are attested. Someone who installed a held
+   * update without an attestation accepted that: it is what later updates are
+   * compared with, so those files are no longer expected to have one.
+   */
+  private async recordAttested(
+    id: string,
+    { files = {}, attestations }: Assessment,
+    approval?: Approval,
+  ) {
+    const known = new Set(this.settings.attested[id]);
+    for (const name of Object.keys(files)) {
+      const status = attestations[name] ?? "none";
+      if (status === "valid" || status === "present") known.add(name);
+      else if (
+        approval?.override &&
+        (status === "none" || status === "invalid")
+      )
+        known.delete(name);
+    }
+    await this.updateSettings({
+      attested: { ...this.settings.attested, [id]: [...known] },
     });
   }
 
@@ -469,10 +504,7 @@ export default class AirlockPlugin extends Plugin {
     // An old-style theme was a single file; Obsidian removes it too.
     const single = `${folder}/${info.name}.css`;
     if (await adapter.exists(single)) await adapter.remove(single);
-    const attested = Object.entries(assessment.attestations)
-      .filter(([, status]) => status === "valid" || status === "present")
-      .map(([name]) => name);
-    await this.rememberAttested(key, attested);
+    await this.recordAttested(key, assessment, approval);
     await this.pin(key, info.repo, assessment.repoId);
     delete css.updates[info.name];
     await css.readThemes();
@@ -539,7 +571,8 @@ export default class AirlockPlugin extends Plugin {
     return this.pending.filter(isReady).length;
   }
 
-  async installReady(onStep?: (text: string) => void) {
+  async installReady() {
+    if (this.installing !== null) return;
     if (Platform.isMobile && !this.settings.enableMobile) {
       new Notice(
         "Airlock: updates are turned off on mobile. Update on desktop, or allow them in Airlock's settings.",
@@ -547,6 +580,20 @@ export default class AirlockPlugin extends Plugin {
       );
       return;
     }
+    this.setInstalling("Installing…");
+    try {
+      await this.installEachReady();
+    } finally {
+      this.setInstalling(null);
+    }
+  }
+
+  private setInstalling(text: string | null) {
+    this.installing = text;
+    this.refreshViews();
+  }
+
+  private async installEachReady() {
     // Updating Airlock starts a new copy, which would not know what this one installs after that.
     const isSelf = (p: PendingUpdate) => !p.theme && p.id === this.manifest.id;
     const { installed, held, failed } = await installAll(
@@ -562,7 +609,7 @@ export default class AirlockPlugin extends Plugin {
           : await this.install(p.id, p.repo, p.assessment.version)
         ).installed,
       (p, done, total) =>
-        onStep?.(`Installing ${p.name} (${done + 1} of ${total})…`),
+        this.setInstalling(`Installing ${p.name} (${done + 1} of ${total})…`),
     );
     const lines = [
       `Airlock: installed ${installed.length} update${installed.length === 1 ? "" : "s"}`,
@@ -602,12 +649,18 @@ export default class AirlockPlugin extends Plugin {
    * without another starting: the review page of the one update held, or the
    * list if there were several.
    */
-  private async gated<T>(run: () => Promise<T>): Promise<T> {
+  private async gated<T>(name: string, run: () => Promise<T>): Promise<T> {
     this.gating++;
     if (this.showHeldTimer !== null) window.clearTimeout(this.showHeldTimer);
     this.showHeldTimer = null;
     try {
       return await run();
+    } catch (e) {
+      new Notice(
+        `Airlock could not update ${name}: ${errorMessage(e)}`,
+        10_000,
+      );
+      throw e;
     } finally {
       if (--this.gating === 0 && this.held.length) {
         this.showHeldTimer = window.setTimeout(() => this.showHeld(), 300);
@@ -685,36 +738,54 @@ export default class AirlockPlugin extends Plugin {
     if (!dir || !assessment.files || !canInstall(assessment, approval)) {
       return { installed: false, assessment };
     }
+    const isSelf = id === this.manifest.id;
+    const running = Object.hasOwn(this.manager.plugins, id);
+    const previous = await this.installedFiles(dir);
     await writePluginFiles(this.vaultFiles(), dir, assessment.files);
-    const attested = Object.entries(assessment.attestations)
-      .filter(([, status]) => status === "valid" || status === "present")
-      .map(([name]) => name);
-    await this.rememberAttested(id, attested);
+    await this.manager.loadManifest(dir);
+    if (running && !isSelf && !(await this.restart(id))) {
+      await writePluginFiles(this.vaultFiles(), dir, previous);
+      await this.manager.loadManifest(dir);
+      const restored = await this.restart(id);
+      throw new Error(
+        `Obsidian did not start ${version}, so the previous version was put back${restored ? "" : ", but it did not start either"}`,
+      );
+    }
+    await this.recordAttested(id, assessment, approval);
     await this.pin(id, repo, assessment.repoId);
     delete this.manager.updates[id];
-    await this.manager.loadManifest(dir);
     this.pending = this.pending.filter((p) => p.theme || p.id !== id);
     this.changed();
-    if (Object.hasOwn(this.manager.plugins, id)) await this.reload(id);
+    // Last: this copy of Airlock stops here.
+    if (running && isSelf) await this.restartSelf();
     return { installed: true, assessment };
   }
 
-  private async reload(id: string) {
-    // Disabling Airlock removes its gate, so something has to hold updates until it is back.
-    const holds =
-      id === this.manifest.id
-        ? [
-            installGate(this.manager, () => Promise.resolve(false)),
-            installThemeGate(this.customCss, () => Promise.resolve()),
-          ]
-        : [];
-    const release = () => {
-      for (const hold of holds) hold?.();
-    };
+  private async installedFiles(dir: string) {
+    const files: Record<string, Uint8Array> = {};
+    for (const name of INSTALLED_FILES) {
+      const data = await this.vaultFiles().read(`${dir}/${name}`);
+      if (data) files[name] = data;
+    }
+    return files;
+  }
+
+  /** False if Obsidian refused to load it, for instance because of an organization's policy. */
+  private async restart(id: string): Promise<boolean> {
     await this.manager.disablePlugin(id);
     await this.manager.enablePlugin(id);
-    if (Object.hasOwn(this.manager.plugins, id)) release();
-    else if (holds.length) {
+    return Object.hasOwn(this.manager.plugins, id);
+  }
+
+  private async restartSelf() {
+    // Disabling Airlock removes its gate, so something has to hold updates until it is back.
+    const holds = [
+      installGate(this.manager, () => Promise.resolve(false)),
+      installThemeGate(this.customCss, () => Promise.resolve()),
+    ];
+    if (await this.restart(this.manifest.id)) {
+      for (const hold of holds) hold?.();
+    } else {
       new Notice(
         "Airlock did not start after updating itself. Plugin and theme updates are on hold until you restart Obsidian.",
         0,
@@ -935,7 +1006,8 @@ export default class AirlockPlugin extends Plugin {
         () => this.github.rateLimits > limitsBefore,
       );
       // Plugins and themes that are no longer installed, or no longer in the directory.
-      if (themes) {
+      // A resumed check may not have loaded the theme list, so it cannot tell.
+      if (themes && !resuming) {
         this.github.keepTrunkVersions(
           this.items().flatMap((item) => {
             const repo = repoOf(item);

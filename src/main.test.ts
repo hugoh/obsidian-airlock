@@ -7,8 +7,15 @@ import {
   test,
 } from "bun:test";
 
+const notices: string[] = [];
+
 mock.module("obsidian", () => {
   class Stub {}
+  class Notice {
+    constructor(text: string) {
+      notices.push(text);
+    }
+  }
   class Scope {
     register() {}
   }
@@ -17,7 +24,7 @@ mock.module("obsidian", () => {
     debounce: (fn: unknown) => fn,
     ItemView: Stub,
     Modal: Stub,
-    Notice: Stub,
+    Notice,
     Platform: { isMobile: false },
     Plugin: Stub,
     PluginSettingTab: Stub,
@@ -248,6 +255,19 @@ describe("a check with a theme installed", () => {
     await w.plugin.check();
     expect(w.plugin.pending.map((p) => p.id).sort()).toEqual(["Ink", "a"]);
     expect(w.plugin.errors.join()).toContain("no theme list");
+  });
+
+  test("resumed for plugins only, keeps the theme's default-branch version", async () => {
+    const w = withTheme();
+    const trunk = {
+      "o/a": { version: "1.0.0" },
+      "o/ink": { version: "1.0.0" },
+    };
+    w.local.set("airlock-trunk", trunk);
+    w.local.set("airlock-unchecked", ["a"]);
+    await w.plugin.check(true);
+    expect(w.asked).toEqual(["a"]);
+    expect(w.local.get("airlock-trunk")).toEqual(trunk);
   });
 
   test("drops the theme's update once another version is installed", async () => {
@@ -686,6 +706,7 @@ test("installing a plugin keeps the update of a theme with the same name", async
   const { plugin } = make();
   const digests = { "main.js": "x" };
   Object.assign(plugin, {
+    manifest: { id: "airlock" },
     pending: [{ id: "ink" }, { id: "ink", theme: true }],
     assessVersion: async () => ({
       status: "ready",
@@ -710,6 +731,149 @@ test("installing a plugin keeps the update of a theme with the same name", async
   });
   expect((await plugin.install("ink", "o/ink", "2.0.0")).installed).toBe(true);
   expect(plugin.pending).toEqual([{ id: "ink", theme: true }] as never);
+});
+
+describe("after an update without an attestation", () => {
+  async function remembered(
+    status: string,
+    approval?: { digests: Record<string, string>; override: boolean },
+  ) {
+    const { plugin } = make();
+    plugin.settings.attested = { demo: ["main.js", "manifest.json"] };
+    const digests = { "main.js": "x" };
+    Object.assign(plugin, {
+      manifest: { id: "airlock" },
+      assessVersion: async () => ({
+        status: approval?.override ? "blocked" : "warn",
+        digests,
+        attestations: { "main.js": status },
+        files: { "main.js": new Uint8Array() },
+      }),
+      renderBadges: () => {},
+      app: {
+        plugins: {
+          manifests: { demo: { dir: "plugins/demo" } },
+          plugins: {},
+          updates: {},
+          loadManifest: async () => {},
+        },
+        saveLocalStorage: () => {},
+        workspace: { getLeavesOfType: () => [] },
+        vault: {
+          adapter: { exists: async () => false, writeBinary: async () => {} },
+        },
+      },
+    });
+    const result = await plugin.install("demo", "o/demo", "2.0.0", approval);
+    expect(result.installed).toBe(true);
+    return plugin.settings.attested.demo;
+  }
+  const approved = { digests: { "main.js": "x" }, override: true };
+
+  test.each(["none", "invalid"])(
+    "installed anyway (%p), the next one is not expected to have it",
+    async (status) => {
+      expect(await remembered(status, approved)).toEqual(["manifest.json"]);
+    },
+  );
+
+  test.each(["unknown", "skipped"])(
+    "that could not be checked (%p), it still is",
+    async (status) => {
+      expect(await remembered(status, approved)).toContain("main.js");
+    },
+  );
+
+  test("installed without a confirmation, it still is", async () => {
+    expect(await remembered("none")).toContain("main.js");
+  });
+});
+
+describe("an update Obsidian does not start", () => {
+  const enc = (text: string) => new TextEncoder().encode(text);
+  function running(refused: string[]) {
+    const { plugin } = make();
+    const dir = "plugins/demo";
+    const manifest = (version: string) =>
+      JSON.stringify({ id: "demo", version, dir });
+    const disk = new Map([
+      [`${dir}/main.js`, enc("old")],
+      [`${dir}/manifest.json`, enc(manifest("1.0.0"))],
+      [`${dir}/styles.css`, enc("old styles")],
+    ]);
+    const plugins: Record<string, unknown> = { demo: {} };
+    const manifests: Record<string, { version: string }> = {
+      demo: JSON.parse(manifest("1.0.0")),
+    };
+    Object.assign(plugin, {
+      manifest: { id: "airlock" },
+      assessVersion: async () => ({
+        status: "ready",
+        digests: {},
+        attestations: { "main.js": "valid" },
+        files: {
+          "main.js": enc("new"),
+          "manifest.json": enc(manifest("2.0.0")),
+        },
+      }),
+      renderBadges: () => {},
+      app: {
+        plugins: {
+          manifests,
+          plugins,
+          updates: {},
+          loadManifest: async () => {
+            const data = disk.get(`${dir}/manifest.json`);
+            manifests.demo = JSON.parse(new TextDecoder().decode(data));
+          },
+          disablePlugin: async () => {
+            delete plugins.demo;
+          },
+          enablePlugin: async () => {
+            if (!refused.includes(manifests.demo?.version ?? ""))
+              plugins.demo = {};
+          },
+        },
+        saveLocalStorage: () => {},
+        workspace: { getLeavesOfType: () => [] },
+        vault: {
+          adapter: {
+            exists: async (path: string) => disk.has(path),
+            readBinary: async (path: string) => disk.get(path)?.slice().buffer,
+            writeBinary: async (path: string, data: ArrayBuffer) => {
+              disk.set(path, new Uint8Array(data));
+            },
+            remove: async (path: string) => {
+              disk.delete(path);
+            },
+          },
+        },
+      },
+    });
+    const file = (name: string) =>
+      new TextDecoder().decode(disk.get(`${dir}/${name}`));
+    return { plugin, plugins, manifests, file };
+  }
+
+  test("is undone, and the previous version runs again", async () => {
+    const w = running(["2.0.0"]);
+    await expect(w.plugin.install("demo", "o/demo", "2.0.0")).rejects.toThrow(
+      "Obsidian did not start 2.0.0, so the previous version was put back",
+    );
+    expect(w.file("main.js")).toBe("old");
+    expect(w.file("styles.css")).toBe("old styles");
+    expect(w.manifests.demo?.version).toBe("1.0.0");
+    expect(w.plugins).toHaveProperty("demo");
+    expect(w.plugin.settings.attested).toEqual({});
+  });
+
+  test("one that starts stays", async () => {
+    const w = running([]);
+    await w.plugin.install("demo", "o/demo", "2.0.0");
+    expect(w.file("main.js")).toBe("new");
+    expect(w.manifests.demo?.version).toBe("2.0.0");
+    expect(w.plugins).toHaveProperty("demo");
+  });
 });
 
 describe("installing all ready updates", () => {
@@ -742,9 +906,36 @@ describe("installing all ready updates", () => {
       pending: [ready("a"), ready("airlock"), ready("b"), ready("Ink", true)],
       install: (id: string) => install(id),
       installThemeUpdate: ({ name }: { name: string }) => install(name),
+      refreshViews: () => {},
     });
     await plugin.installReady();
     expect(order).toEqual(["a", "b", "Ink", "airlock"]);
+  });
+
+  test("runs once at a time, and says what it is doing until it ends", async () => {
+    const { plugin } = make();
+    const order: string[] = [];
+    const steps: (string | null)[] = [];
+    let second: Promise<void> | undefined;
+    Object.assign(plugin, {
+      manifest: { id: "airlock" },
+      pending: [ready("a"), ready("b")],
+      refreshViews: () => steps.push(plugin.installing),
+      install: async (id: string) => {
+        order.push(id);
+        second ??= plugin.installReady();
+        await second;
+        return { installed: true, assessment: ready(id).assessment };
+      },
+    });
+    await plugin.installReady();
+    expect(order).toEqual(["a", "b"]);
+    expect(steps).toEqual([
+      "Installing…",
+      "Installing a (1 of 2)…",
+      "Installing b (2 of 2)…",
+      null,
+    ]);
   });
 });
 
@@ -767,7 +958,7 @@ describe("updates the gate holds back", () => {
     const held = plugin as unknown as {
       hold(update: unknown): void;
       onHeld(target: unknown): void;
-      gated(run: () => Promise<void>): Promise<void>;
+      gated(name: string, run: () => Promise<void>): Promise<void>;
     };
     return { plugin, held, opened };
   }
@@ -805,9 +996,19 @@ describe("updates the gate holds back", () => {
     expect(plugin.pending.map((p) => p.assessment.version)).toEqual(["1.1.0"]);
   });
 
+  test("say so when an update fails, and still count as failed", async () => {
+    const { held } = gate();
+    notices.length = 0;
+    const update = held.gated("Demo", () =>
+      Promise.reject(new Error("disk full")),
+    );
+    await expect(update).rejects.toThrow("disk full");
+    expect(notices).toEqual(["Airlock could not update Demo: disk full"]);
+  });
+
   test("open the review page of the one update held", async () => {
     const { held, opened } = gate();
-    await held.gated(async () => {
+    await held.gated("a", async () => {
       held.onHeld({ id: "a", repo: "o/a", version: "2.0.0" });
     });
     await shown();
@@ -817,7 +1018,7 @@ describe("updates the gate holds back", () => {
   test("open the list once, when Update all holds several", async () => {
     const { held, opened } = gate();
     for (const id of ["a", "b"]) {
-      await held.gated(async () => {
+      await held.gated("a", async () => {
         held.onHeld({ id, repo: `o/${id}`, version: "2.0.0" });
       });
     }
@@ -828,7 +1029,7 @@ describe("updates the gate holds back", () => {
   test("open each review page when updated one at a time", async () => {
     const { held, opened } = gate();
     for (const id of ["a", "b"]) {
-      await held.gated(async () => {
+      await held.gated("a", async () => {
         held.onHeld({ id, repo: `o/${id}`, version: "2.0.0" });
       });
       await shown();
