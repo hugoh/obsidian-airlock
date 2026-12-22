@@ -7,10 +7,6 @@
   },
   "overrides": [
     {
-      "includes": [".release-please-manifest.json"],
-      "formatter": { "enabled": false }
-    },
-    {
       "includes": ["test/**"],
       "linter": {
         "rules": { "suspicious": { "noExplicitAny": "off" } }
