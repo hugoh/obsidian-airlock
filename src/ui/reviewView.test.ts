@@ -56,6 +56,53 @@ describe("the review page of a theme", () => {
   });
 });
 
+describe("when an install ends", () => {
+  async function shownAfter(installed: boolean, moveTo?: object | null) {
+    const target = { id: "a", repo: "o/a", version: "2.0.0" };
+    const view = new ReviewView({} as never, {} as never);
+    const shown: unknown[] = [];
+    Object.assign(view, { target, show: (t: unknown) => shown.push(t) });
+    const button = {
+      buttonEl: { textContent: "Install" },
+      setDisabled: () => button,
+      setButtonText: () => button,
+    };
+    const subject = {
+      name: "A",
+      version: "2.0.0",
+      install: async () => {
+        if (moveTo !== undefined) Object.assign(view, { target: moveTo });
+        return { installed, assessment: { reasons: [] } };
+      },
+    };
+    await view["install"](
+      target,
+      subject as never,
+      { digests: {} } as never,
+      false,
+      button as never,
+    );
+    return { shown, target };
+  }
+
+  test("goes back to the list", async () => {
+    expect((await shownAfter(true)).shown).toEqual([null]);
+  });
+
+  test("shows the review again if nothing was installed", async () => {
+    const { shown, target } = await shownAfter(false);
+    expect(shown).toEqual([target]);
+  });
+
+  test.each([null, { id: "b", repo: "o/b", version: "2.0.0" }])(
+    "stays on the page the user went to meanwhile (%p)",
+    async (page) => {
+      expect((await shownAfter(true, page)).shown).toEqual([]);
+      expect((await shownAfter(false, page)).shown).toEqual([]);
+    },
+  );
+});
+
 describe("the tab row", () => {
   test("shows the Airlock version", () => {
     const created: unknown[] = [];

@@ -626,7 +626,8 @@ export class ReviewView extends ItemView {
           ? `Airlock: installed ${subject.name} ${subject.version ?? ""}`.trimEnd()
           : `Airlock did not install ${shown}: the release or its checks changed since you reviewed it.\n${assessment.reasons.join("\n")}`,
       );
-      this.show(installed ? null : target);
+      // Unless they moved on to another page meanwhile.
+      if (this.target === target) this.show(installed ? null : target);
     } catch (e) {
       new Notice(`Airlock: installation failed. ${String(e)}`);
       button.setDisabled(false).setButtonText(label);
