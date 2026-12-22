@@ -742,9 +742,36 @@ describe("installing all ready updates", () => {
       pending: [ready("a"), ready("airlock"), ready("b"), ready("Ink", true)],
       install: (id: string) => install(id),
       installThemeUpdate: ({ name }: { name: string }) => install(name),
+      refreshViews: () => {},
     });
     await plugin.installReady();
     expect(order).toEqual(["a", "b", "Ink", "airlock"]);
+  });
+
+  test("runs once at a time, and says what it is doing until it ends", async () => {
+    const { plugin } = make();
+    const order: string[] = [];
+    const steps: (string | null)[] = [];
+    let second: Promise<void> | undefined;
+    Object.assign(plugin, {
+      manifest: { id: "airlock" },
+      pending: [ready("a"), ready("b")],
+      refreshViews: () => steps.push(plugin.installing),
+      install: async (id: string) => {
+        order.push(id);
+        second ??= plugin.installReady();
+        await second;
+        return { installed: true, assessment: ready(id).assessment };
+      },
+    });
+    await plugin.installReady();
+    expect(order).toEqual(["a", "b"]);
+    expect(steps).toEqual([
+      "Installing…",
+      "Installing a (1 of 2)…",
+      "Installing b (2 of 2)…",
+      null,
+    ]);
   });
 });
 

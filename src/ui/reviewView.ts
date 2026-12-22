@@ -295,22 +295,17 @@ export class ReviewView extends ItemView {
           });
       });
     const ready = this.plugin.readyCount();
-    if (ready > 0) {
+    const { installing } = this.plugin;
+    if (ready > 0 || installing !== null) {
       new Setting(el)
         .setName(`${ready} ready to install`)
         .setDesc("Each one is checked again before it is installed.")
         .addButton((b) => {
           keyed(b.buttonEl, "install-all");
-          b.setButtonText("Install all ready")
+          b.setButtonText(installing ?? "Install all ready")
             .setCta()
-            .onClick(() => {
-              b.setDisabled(true);
-              void this.plugin
-                .installReady((text) => {
-                  b.setButtonText(text);
-                })
-                .then(() => this.refresh());
-            });
+            .setDisabled(installing !== null)
+            .onClick(() => void this.plugin.installReady());
         });
     }
     const { progress } = this.plugin;

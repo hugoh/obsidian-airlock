@@ -117,6 +117,8 @@ export default class AirlockPlugin extends Plugin {
   private checked = 0;
   checkConcurrency = 4;
   progress: TimedProgress | null = null;
+  /** What "Install all ready" is doing, while it runs. */
+  installing: string | null = null;
   private progressListeners = new Set<(p: TimedProgress | null) => void>();
   private skipped: string[] = [];
   http: Http = async (url, headers) => {
@@ -539,7 +541,8 @@ export default class AirlockPlugin extends Plugin {
     return this.pending.filter(isReady).length;
   }
 
-  async installReady(onStep?: (text: string) => void) {
+  async installReady() {
+    if (this.installing !== null) return;
     if (Platform.isMobile && !this.settings.enableMobile) {
       new Notice(
         "Airlock: updates are turned off on mobile. Update on desktop, or allow them in Airlock's settings.",
@@ -547,6 +550,20 @@ export default class AirlockPlugin extends Plugin {
       );
       return;
     }
+    this.setInstalling("Installing…");
+    try {
+      await this.installEachReady();
+    } finally {
+      this.setInstalling(null);
+    }
+  }
+
+  private setInstalling(text: string | null) {
+    this.installing = text;
+    this.refreshViews();
+  }
+
+  private async installEachReady() {
     // Updating Airlock starts a new copy, which would not know what this one installs after that.
     const isSelf = (p: PendingUpdate) => !p.theme && p.id === this.manifest.id;
     const { installed, held, failed } = await installAll(
@@ -562,7 +579,7 @@ export default class AirlockPlugin extends Plugin {
           : await this.install(p.id, p.repo, p.assessment.version)
         ).installed,
       (p, done, total) =>
-        onStep?.(`Installing ${p.name} (${done + 1} of ${total})…`),
+        this.setInstalling(`Installing ${p.name} (${done + 1} of ${total})…`),
     );
     const lines = [
       `Airlock: installed ${installed.length} update${installed.length === 1 ? "" : "s"}`,
