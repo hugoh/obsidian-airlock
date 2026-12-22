@@ -1006,7 +1006,8 @@ export default class AirlockPlugin extends Plugin {
         () => this.github.rateLimits > limitsBefore,
       );
       // Plugins and themes that are no longer installed, or no longer in the directory.
-      if (themes) {
+      // A resumed check may not have loaded the theme list, so it cannot tell.
+      if (themes && !resuming) {
         this.github.keepTrunkVersions(
           this.items().flatMap((item) => {
             const repo = repoOf(item);

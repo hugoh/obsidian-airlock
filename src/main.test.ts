@@ -257,6 +257,19 @@ describe("a check with a theme installed", () => {
     expect(w.plugin.errors.join()).toContain("no theme list");
   });
 
+  test("resumed for plugins only, keeps the theme's default-branch version", async () => {
+    const w = withTheme();
+    const trunk = {
+      "o/a": { version: "1.0.0" },
+      "o/ink": { version: "1.0.0" },
+    };
+    w.local.set("airlock-trunk", trunk);
+    w.local.set("airlock-unchecked", ["a"]);
+    await w.plugin.check(true);
+    expect(w.asked).toEqual(["a"]);
+    expect(w.local.get("airlock-trunk")).toEqual(trunk);
+  });
+
   test("drops the theme's update once another version is installed", async () => {
     const w = withTheme();
     await w.plugin.check();
