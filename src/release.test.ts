@@ -19,7 +19,9 @@ describe("release workflow", () => {
   });
 
   const job = (name: string) =>
-    workflow.split(/\n(?= {2}[\w-]+:\n)/).find((j) => j.startsWith(`  ${name}:`));
+    workflow
+      .split(/\n(?= {2}[\w-]+:\n)/)
+      .find((j) => j.startsWith(`  ${name}:`));
 
   test("runs the whole test suite before publishing", () => {
     expect(readFileSync("hk.pkl", "utf8")).toContain("bun run test");
