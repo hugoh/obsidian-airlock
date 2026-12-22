@@ -686,6 +686,7 @@ test("installing a plugin keeps the update of a theme with the same name", async
   const { plugin } = make();
   const digests = { "main.js": "x" };
   Object.assign(plugin, {
+    manifest: { id: "airlock" },
     pending: [{ id: "ink" }, { id: "ink", theme: true }],
     assessVersion: async () => ({
       status: "ready",
@@ -710,6 +711,93 @@ test("installing a plugin keeps the update of a theme with the same name", async
   });
   expect((await plugin.install("ink", "o/ink", "2.0.0")).installed).toBe(true);
   expect(plugin.pending).toEqual([{ id: "ink", theme: true }] as never);
+});
+
+describe("an update Obsidian does not start", () => {
+  const enc = (text: string) => new TextEncoder().encode(text);
+  function running(refused: string[]) {
+    const { plugin } = make();
+    const dir = "plugins/demo";
+    const manifest = (version: string) =>
+      JSON.stringify({ id: "demo", version, dir });
+    const disk = new Map([
+      [`${dir}/main.js`, enc("old")],
+      [`${dir}/manifest.json`, enc(manifest("1.0.0"))],
+      [`${dir}/styles.css`, enc("old styles")],
+    ]);
+    const plugins: Record<string, unknown> = { demo: {} };
+    const manifests: Record<string, { version: string }> = {
+      demo: JSON.parse(manifest("1.0.0")),
+    };
+    Object.assign(plugin, {
+      manifest: { id: "airlock" },
+      assessVersion: async () => ({
+        status: "ready",
+        digests: {},
+        attestations: { "main.js": "valid" },
+        files: {
+          "main.js": enc("new"),
+          "manifest.json": enc(manifest("2.0.0")),
+        },
+      }),
+      renderBadges: () => {},
+      app: {
+        plugins: {
+          manifests,
+          plugins,
+          updates: {},
+          loadManifest: async () => {
+            const data = disk.get(`${dir}/manifest.json`);
+            manifests.demo = JSON.parse(new TextDecoder().decode(data));
+          },
+          disablePlugin: async () => {
+            delete plugins.demo;
+          },
+          enablePlugin: async () => {
+            if (!refused.includes(manifests.demo?.version ?? ""))
+              plugins.demo = {};
+          },
+        },
+        saveLocalStorage: () => {},
+        workspace: { getLeavesOfType: () => [] },
+        vault: {
+          adapter: {
+            exists: async (path: string) => disk.has(path),
+            readBinary: async (path: string) => disk.get(path)?.slice().buffer,
+            writeBinary: async (path: string, data: ArrayBuffer) => {
+              disk.set(path, new Uint8Array(data));
+            },
+            remove: async (path: string) => {
+              disk.delete(path);
+            },
+          },
+        },
+      },
+    });
+    const file = (name: string) =>
+      new TextDecoder().decode(disk.get(`${dir}/${name}`));
+    return { plugin, plugins, manifests, file };
+  }
+
+  test("is undone, and the previous version runs again", async () => {
+    const w = running(["2.0.0"]);
+    await expect(w.plugin.install("demo", "o/demo", "2.0.0")).rejects.toThrow(
+      "Obsidian did not start 2.0.0, so the previous version was put back",
+    );
+    expect(w.file("main.js")).toBe("old");
+    expect(w.file("styles.css")).toBe("old styles");
+    expect(w.manifests.demo?.version).toBe("1.0.0");
+    expect(w.plugins).toHaveProperty("demo");
+    expect(w.plugin.settings.attested).toEqual({});
+  });
+
+  test("one that starts stays", async () => {
+    const w = running([]);
+    await w.plugin.install("demo", "o/demo", "2.0.0");
+    expect(w.file("main.js")).toBe("new");
+    expect(w.manifests.demo?.version).toBe("2.0.0");
+    expect(w.plugins).toHaveProperty("demo");
+  });
 });
 
 describe("installing all ready updates", () => {

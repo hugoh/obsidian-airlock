@@ -46,6 +46,8 @@ export interface Deps {
   minAgeMs: number;
   mode: AttestationMode;
   checkAttestations: boolean;
+  /** Whether Obsidian refuses to run this version because it is known to cause issues. */
+  isDeprecated?(version: string): boolean;
 }
 
 export interface Assessment {
@@ -251,6 +253,14 @@ export async function assess(
       tag,
       "incompatible",
       `requires Obsidian ${manifest.minAppVersion}`,
+    );
+  }
+
+  if (deps.isDeprecated?.(tag)) {
+    return failed(
+      tag,
+      "incompatible",
+      `Obsidian does not run ${tag}: it is reported to cause issues`,
     );
   }
 

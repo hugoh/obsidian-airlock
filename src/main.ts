@@ -33,7 +33,7 @@ import {
   type ThemeDeps,
   type ThemeInfo,
 } from "./themes";
-import { THEME } from "./types";
+import { INSTALLED_FILES, THEME } from "./types";
 import type { TimedProgress } from "./ui/progressBar";
 import { REVIEW_VIEW, ReviewView, type Target } from "./ui/reviewView";
 
@@ -61,6 +61,7 @@ export interface PluginManager {
   loadManifest(dir: string): Promise<void>;
   enablePlugin(id: string): Promise<unknown>;
   disablePlugin(id: string): Promise<unknown>;
+  isDeprecated?(manifest: { id: string; version: string }): boolean;
 }
 
 export interface CustomCss {
@@ -297,7 +298,12 @@ export default class AirlockPlugin extends Plugin {
   }
 
   deps(plugin: Installed): Deps {
-    return this.depsFor(plugin.id, this.manager.manifests[plugin.id]?.dir);
+    const { id } = plugin;
+    return {
+      ...this.depsFor(id, this.manager.manifests[id]?.dir),
+      isDeprecated: (version) =>
+        this.manager.isDeprecated?.({ id, version }) ?? false,
+    };
   }
 
   /** `key` is where its settings are kept, `dir` where its files are installed. */
@@ -702,36 +708,57 @@ export default class AirlockPlugin extends Plugin {
     if (!dir || !assessment.files || !canInstall(assessment, approval)) {
       return { installed: false, assessment };
     }
+    const isSelf = id === this.manifest.id;
+    const running = Object.hasOwn(this.manager.plugins, id);
+    const previous = await this.installedFiles(dir);
     await writePluginFiles(this.vaultFiles(), dir, assessment.files);
+    await this.manager.loadManifest(dir);
+    if (running && !isSelf && !(await this.restart(id))) {
+      await writePluginFiles(this.vaultFiles(), dir, previous);
+      await this.manager.loadManifest(dir);
+      const restored = await this.restart(id);
+      throw new Error(
+        `Obsidian did not start ${version}, so the previous version was put back${restored ? "" : ", but it did not start either"}`,
+      );
+    }
     const attested = Object.entries(assessment.attestations)
       .filter(([, status]) => status === "valid" || status === "present")
       .map(([name]) => name);
     await this.rememberAttested(id, attested);
     await this.pin(id, repo, assessment.repoId);
     delete this.manager.updates[id];
-    await this.manager.loadManifest(dir);
     this.pending = this.pending.filter((p) => p.theme || p.id !== id);
     this.changed();
-    if (Object.hasOwn(this.manager.plugins, id)) await this.reload(id);
+    // Last: this copy of Airlock stops here.
+    if (running && isSelf) await this.restartSelf();
     return { installed: true, assessment };
   }
 
-  private async reload(id: string) {
-    // Disabling Airlock removes its gate, so something has to hold updates until it is back.
-    const holds =
-      id === this.manifest.id
-        ? [
-            installGate(this.manager, () => Promise.resolve(false)),
-            installThemeGate(this.customCss, () => Promise.resolve()),
-          ]
-        : [];
-    const release = () => {
-      for (const hold of holds) hold?.();
-    };
+  private async installedFiles(dir: string) {
+    const files: Record<string, Uint8Array> = {};
+    for (const name of INSTALLED_FILES) {
+      const data = await this.vaultFiles().read(`${dir}/${name}`);
+      if (data) files[name] = data;
+    }
+    return files;
+  }
+
+  /** False if Obsidian refused to load it, for instance because of an organization's policy. */
+  private async restart(id: string): Promise<boolean> {
     await this.manager.disablePlugin(id);
     await this.manager.enablePlugin(id);
-    if (Object.hasOwn(this.manager.plugins, id)) release();
-    else if (holds.length) {
+    return Object.hasOwn(this.manager.plugins, id);
+  }
+
+  private async restartSelf() {
+    // Disabling Airlock removes its gate, so something has to hold updates until it is back.
+    const holds = [
+      installGate(this.manager, () => Promise.resolve(false)),
+      installThemeGate(this.customCss, () => Promise.resolve()),
+    ];
+    if (await this.restart(this.manifest.id)) {
+      for (const hold of holds) hold?.();
+    } else {
       new Notice(
         "Airlock did not start after updating itself. Plugin and theme updates are on hold until you restart Obsidian.",
         0,
