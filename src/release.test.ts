@@ -18,7 +18,17 @@ describe("release workflow", () => {
     expect(existsSync("styles.css")).toBe(true);
   });
 
+  const job = (name: string) =>
+    workflow.split(/\n(?= {2}[\w-]+:\n)/).find((j) => j.startsWith(`  ${name}:`));
+
   test("runs the whole test suite before publishing", () => {
-    expect(workflow).toContain("bun run test");
+    expect(readFileSync("hk.pkl", "utf8")).toContain("bun run test");
+    expect(job("ci-gate")).toMatch(/needs: \[.*\bhk\b.*\]/);
+    expect(job("version")).toContain("needs: ci-gate");
+  });
+
+  test("runs no tests or lint where the release files are built", () => {
+    expect(job("build")).toContain("bun run build");
+    expect(job("build")).not.toMatch(/bun (run )?(test|lint)/);
   });
 });
