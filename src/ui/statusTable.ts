@@ -121,6 +121,7 @@ export class StatusTable {
           : new Map<string, ThemeInfo>(),
       ]);
     } catch (e) {
+      if (run !== this.run) return;
       for (const entry of this.rows.values()) {
         entry.row = { kind: "error", message: String(e) };
       }
