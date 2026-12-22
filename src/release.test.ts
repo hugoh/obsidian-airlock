@@ -7,7 +7,7 @@ describe("release workflow", () => {
   test("uploads every file Obsidian installs from a release", () => {
     const upload = workflow
       .split("\n")
-      .find((line) => line.includes("gh release upload"));
+      .find((line) => line.includes("gh release create"));
     expect(upload).toBeDefined();
     for (const file of ["main.js", "manifest.json", "styles.css"]) {
       expect(upload).toContain(file);

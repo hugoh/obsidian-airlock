@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/hugoh/obsidian-airlock/compare/0.9.0...0.9.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **deps:** require a patched parse5 in the test tooling ([#48](https://github.com/hugoh/obsidian-airlock/issues/48)) ([d14bff7](https://github.com/hugoh/obsidian-airlock/commit/d14bff729c7d6b7bd5360e094290ec1569592733))
+
 ## [0.9.0](https://github.com/hugoh/obsidian-airlock/compare/0.8.0...0.9.0) (2026-12-21)
 
 

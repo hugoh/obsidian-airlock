@@ -1,9 +1,7 @@
 ---
-# Obsidian reads the plugin version from manifest.json on the default branch and
-# needs an unprefixed tag equal to it, so release-please (not the fleet's tag-only
-# cog-bump) keeps a release PR that bumps manifest.json/package.json. Merging it
-# tags X.Y.Z and opens a draft release; `publish` attaches the build and only then
-# un-drafts it, so Obsidian never sees a version without assets.
+# Every push to main with a releasable commit is a release, without a release PR.
+# Obsidian reads the version from manifest.json on the default branch and needs an
+# unprefixed tag equal to it: `tag` pushes both, `publish` follows with the build.
 name: ci
 
 on: # yamllint disable-line rule:truthy
@@ -111,25 +109,36 @@ jobs:
           jobs: ${{ toJSON(needs) }}
           allowed-skips: e2e, sigstore
 
-  release-please:
+  version:
     needs: ci-gate
-    if: github.event_name == 'push'
-    permissions: {}
-    uses: hugoh/gh-workflows/.github/workflows/release-please.yml@5d67a675e00bfbfef49625160aac361849a554e3 # v1.45.0
-    with:
-      client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-    secrets:
-      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: hugoh/gh-workflows/setup@b6de28b251bf293079c8ca2da5937070fd4e5dd7 # v1.44.0
+        with:
+          fetch-depth: 0
+
+      - id: release
+        uses: hugoh/gh-workflows/obsidian-release@b29ef078e7af997afc3d6b2a1294eca45c44dfc1 # v1.49.0
 
   build:
-    needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
+    needs: version
+    if: needs.version.outputs.version != ''
     timeout-minutes: 10
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: hugoh/gh-workflows/setup@b6de28b251bf293079c8ca2da5937070fd4e5dd7 # v1.44.0
+
+      - uses: hugoh/gh-workflows/obsidian-release@b29ef078e7af997afc3d6b2a1294eca45c44dfc1 # v1.49.0
+        with:
+          version: ${{ needs.version.outputs.version }}
 
       - name: Build
         run: |
@@ -148,9 +157,34 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Runs no code from the repository or its dependencies: this job holds the key
+  # of an app that can push to main.
+  tag:
+    needs: [version, build]
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    environment: release
+    permissions: {}
+    steps:
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app-token
+        with:
+          client-id: Iv23li7ljf7KKkVGO8RY
+          private-key: ${{ secrets.OBSIDIAN_RELEASE_PRIVATE_KEY }}
+          permission-contents: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hugoh/gh-workflows/obsidian-release@b29ef078e7af997afc3d6b2a1294eca45c44dfc1 # v1.49.0
+        with:
+          version: ${{ needs.version.outputs.version }}
+          push-token: ${{ steps.app-token.outputs.token }}
+
   # Runs no code from the repository or its dependencies: this job can sign files as Airlock.
   publish:
-    needs: [release-please, build]
+    needs: [version, tag]
     timeout-minutes: 5
     runs-on: ubuntu-latest
     permissions:
@@ -170,11 +204,11 @@ jobs:
             plugin/manifest.json
             plugin/styles.css
 
-      - name: Upload assets and publish
+      - name: Publish the release with its assets
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.release-please.outputs.tag_name }}
-        run: |
-          gh release upload "$TAG" plugin/main.js plugin/manifest.json plugin/styles.css
-          gh release edit "$TAG" --draft=false --latest
+          TAG: ${{ needs.version.outputs.version }}
+        run: >-
+          gh release create "$TAG" plugin/main.js plugin/manifest.json plugin/styles.css
+          --verify-tag --title "$TAG" --generate-notes --latest
