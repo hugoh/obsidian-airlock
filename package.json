@@ -45,7 +45,8 @@
     "css-what": "^8.1.0",
     "minimatch": "^11.0.1",
     "glob": "^15.0.0",
-    "tar": "^8.0.4"
+    "tar": "^8.0.4",
+    "parse5": "^8.1.1"
   },
   "dependencies": {
     "@freedomofpress/sigstore-browser": "^0.3.1",
