@@ -23,16 +23,25 @@ function isReleaseAttestation(bundle: unknown): boolean {
   }
 }
 
-function covers(payload: Uint8Array, sha256: string): boolean {
+/** What a verified statement says of the file; an SBOM, for one, is about it but says nothing of its build. */
+function claim(
+  payload: Uint8Array,
+  sha256: string,
+): "build" | "other" | "unrelated" {
   try {
     const statement = JSON.parse(new TextDecoder().decode(payload)) as {
       predicateType?: string;
       subject?: { digest?: { sha256?: string } }[];
     };
-    if (statement.predicateType !== BUILD_PROVENANCE) return false;
-    return !!statement.subject?.some((s) => s.digest?.sha256 === sha256);
+    if (
+      !statement.predicateType ||
+      !statement.subject?.some((s) => s.digest?.sha256 === sha256)
+    ) {
+      return "unrelated";
+    }
+    return statement.predicateType === BUILD_PROVENANCE ? "build" : "other";
   } catch {
-    return false;
+    return "unrelated";
   }
 }
 
@@ -52,20 +61,26 @@ export async function assetStatus(
     problems.push(e instanceof Error ? e.message : String(e));
     return "unknown";
   }
-  if (bundles.length === 0) return "none";
   let unavailable = false;
+  let invalid = false;
   for (const bundle of bundles) {
     try {
       const result = await verify(repo, bundle);
-      if (result.kind !== "rejected" && covers(result.payload, sha256)) {
+      const said =
+        result.kind === "rejected"
+          ? "unrelated"
+          : claim(result.payload, sha256);
+      if (said === "build") {
         return result.kind === "verified" ? "valid" : "present";
       }
+      if (said === "unrelated") invalid = true;
     } catch (e) {
       problems.push(e instanceof Error ? e.message : String(e));
       unavailable = true;
     }
   }
-  return unavailable ? "unknown" : "invalid";
+  if (unavailable) return "unknown";
+  return invalid ? "invalid" : "none";
 }
 
 export const presenceVerifier: Verifier = async (_repo, bundle) => {
