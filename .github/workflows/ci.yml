@@ -140,11 +140,11 @@ jobs:
         with:
           version: ${{ needs.version.outputs.version }}
 
+      # No tests or lint here: their dependencies could rewrite what gets
+      # published. `hk` ran both on this commit, and `version` waits for it.
       - name: Build
         run: |
           bun install --frozen-lockfile
-          bun run test
-          bun run lint
           bun run build
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
