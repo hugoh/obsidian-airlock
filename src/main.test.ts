@@ -7,8 +7,15 @@ import {
   test,
 } from "bun:test";
 
+const notices: string[] = [];
+
 mock.module("obsidian", () => {
   class Stub {}
+  class Notice {
+    constructor(text: string) {
+      notices.push(text);
+    }
+  }
   class Scope {
     register() {}
   }
@@ -17,7 +24,7 @@ mock.module("obsidian", () => {
     debounce: (fn: unknown) => fn,
     ItemView: Stub,
     Modal: Stub,
-    Notice: Stub,
+    Notice,
     Platform: { isMobile: false },
     Plugin: Stub,
     PluginSettingTab: Stub,
@@ -882,7 +889,7 @@ describe("updates the gate holds back", () => {
     const held = plugin as unknown as {
       hold(update: unknown): void;
       onHeld(target: unknown): void;
-      gated(run: () => Promise<void>): Promise<void>;
+      gated(name: string, run: () => Promise<void>): Promise<void>;
     };
     return { plugin, held, opened };
   }
@@ -920,9 +927,19 @@ describe("updates the gate holds back", () => {
     expect(plugin.pending.map((p) => p.assessment.version)).toEqual(["1.1.0"]);
   });
 
+  test("say so when an update fails, and still count as failed", async () => {
+    const { held } = gate();
+    notices.length = 0;
+    const update = held.gated("Demo", () =>
+      Promise.reject(new Error("disk full")),
+    );
+    await expect(update).rejects.toThrow("disk full");
+    expect(notices).toEqual(["Airlock could not update Demo: disk full"]);
+  });
+
   test("open the review page of the one update held", async () => {
     const { held, opened } = gate();
-    await held.gated(async () => {
+    await held.gated("a", async () => {
       held.onHeld({ id: "a", repo: "o/a", version: "2.0.0" });
     });
     await shown();
@@ -932,7 +949,7 @@ describe("updates the gate holds back", () => {
   test("open the list once, when Update all holds several", async () => {
     const { held, opened } = gate();
     for (const id of ["a", "b"]) {
-      await held.gated(async () => {
+      await held.gated("a", async () => {
         held.onHeld({ id, repo: `o/${id}`, version: "2.0.0" });
       });
     }
@@ -943,7 +960,7 @@ describe("updates the gate holds back", () => {
   test("open each review page when updated one at a time", async () => {
     const { held, opened } = gate();
     for (const id of ["a", "b"]) {
-      await held.gated(async () => {
+      await held.gated("a", async () => {
         held.onHeld({ id, repo: `o/${id}`, version: "2.0.0" });
       });
       await shown();

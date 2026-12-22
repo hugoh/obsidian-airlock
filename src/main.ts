@@ -189,7 +189,9 @@ export default class AirlockPlugin extends Plugin {
 
   override async onload() {
     const uninstall = installGate(this.manager, (repo, version, id) =>
-      this.gated(() => this.gatedUpdate(repo, version, id)),
+      this.gated(this.manager.manifests[id]?.name ?? id, () =>
+        this.gatedUpdate(repo, version, id),
+      ),
     );
     if (uninstall) {
       this.register(uninstall);
@@ -201,7 +203,7 @@ export default class AirlockPlugin extends Plugin {
       );
     }
     const uninstallThemes = installThemeGate(this.customCss, (info, version) =>
-      this.gated(() => this.gatedThemeUpdate(info, version)),
+      this.gated(info.name, () => this.gatedThemeUpdate(info, version)),
     );
     if (uninstallThemes) this.register(uninstallThemes);
     else {
@@ -625,12 +627,18 @@ export default class AirlockPlugin extends Plugin {
    * without another starting: the review page of the one update held, or the
    * list if there were several.
    */
-  private async gated<T>(run: () => Promise<T>): Promise<T> {
+  private async gated<T>(name: string, run: () => Promise<T>): Promise<T> {
     this.gating++;
     if (this.showHeldTimer !== null) window.clearTimeout(this.showHeldTimer);
     this.showHeldTimer = null;
     try {
       return await run();
+    } catch (e) {
+      new Notice(
+        `Airlock could not update ${name}: ${errorMessage(e)}`,
+        10_000,
+      );
+      throw e;
     } finally {
       if (--this.gating === 0 && this.held.length) {
         this.showHeldTimer = window.setTimeout(() => this.showHeld(), 300);
