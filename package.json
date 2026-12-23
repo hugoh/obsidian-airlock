@@ -46,7 +46,8 @@
     "minimatch": "^11.0.1",
     "glob": "^15.0.0",
     "tar": "^8.0.4",
-    "parse5": "^8.1.1"
+    "parse5": "^8.1.1",
+    "domutils": "^4.1.0"
   },
   "dependencies": {
     "@freedomofpress/sigstore-browser": "^0.3.1",
