@@ -22,11 +22,34 @@ function builtFrom(repo: string): VerificationPolicy {
   };
 }
 
+const ROOT_TTL_MS = 3_600_000;
+
+/**
+ * Keeps Sigstore's trusted root for an hour, shared by simultaneous checks.
+ *
+ * Each fetch needs a new provider: tuf-browser 0.3.0 reorders the key ids of
+ * the metadata it keeps in memory, whose signature then no longer verifies, so
+ * a provider that is asked to refresh fails until Obsidian restarts.
+ */
+export function rootLoader(
+  fetchRoot: () => Promise<TrustedRoot> = () =>
+    new TrustedRootProvider({ disableCache: true }).getTrustedRoot(),
+  now: () => number = Date.now,
+): () => Promise<TrustedRoot> {
+  let current: { root: Promise<TrustedRoot>; since: number } | null = null;
+  return () => {
+    if (current && now() - current.since < ROOT_TTL_MS) return current.root;
+    const entry = { root: fetchRoot(), since: now() };
+    current = entry;
+    entry.root.catch(() => {
+      if (current === entry) current = null;
+    });
+    return entry.root;
+  };
+}
+
 export function sigstoreVerifier(
-  loadRoot: () => Promise<TrustedRoot> = (() => {
-    const provider = new TrustedRootProvider({ disableCache: true });
-    return () => provider.getTrustedRoot();
-  })(),
+  loadRoot: () => Promise<TrustedRoot> = rootLoader(),
 ): Verifier {
   return async (repo, bundle) => {
     const verifier = new SigstoreVerifier();

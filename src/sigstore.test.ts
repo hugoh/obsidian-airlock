@@ -1,9 +1,12 @@
-import { describe, expect, test } from "bun:test";
-import type { TrustedRoot } from "@freedomofpress/sigstore-browser";
+import { describe, expect, spyOn, test } from "bun:test";
+import {
+  type TrustedRoot,
+  TrustedRootProvider,
+} from "@freedomofpress/sigstore-browser";
 import { assetStatus } from "./attestation";
 import bundle from "./selftest/search-open-0.4.0.sigstore.json";
 import root from "./selftest/trusted-root.json";
-import { sigstoreVerifier } from "./sigstore";
+import { rootLoader, sigstoreVerifier } from "./sigstore";
 
 // main.js from hugoh/obsidian-search-open 0.4.0, and the real attestation GitHub holds for it.
 const DIGEST =
@@ -58,5 +61,67 @@ describe("sigstoreVerifier", () => {
         offline,
       ),
     ).toBe("unknown");
+  });
+});
+
+describe("rootLoader", () => {
+  const HOUR = 3_600_000;
+  function loader() {
+    const w = { now: 0, fetches: 0, offline: false };
+    const load = rootLoader(
+      async () => {
+        w.fetches++;
+        if (w.offline) throw new Error("offline");
+        return root as unknown as TrustedRoot;
+      },
+      () => w.now,
+    );
+    return { w, load };
+  }
+
+  test("fetches once for simultaneous checks", async () => {
+    const { w, load } = loader();
+    await Promise.all([load(), load(), load(), load()]);
+    expect(w.fetches).toBe(1);
+  });
+
+  test("fetches again after an hour", async () => {
+    const { w, load } = loader();
+    await load();
+    w.now = HOUR - 1;
+    await load();
+    expect(w.fetches).toBe(1);
+    w.now = HOUR;
+    await load();
+    expect(w.fetches).toBe(2);
+  });
+
+  test("does not remember a failure", async () => {
+    const { w, load } = loader();
+    w.offline = true;
+    await expect(load()).rejects.toThrow("offline");
+    w.offline = false;
+    expect(await load()).toBe(root as unknown as TrustedRoot);
+  });
+
+  test("uses a new provider for each fetch", async () => {
+    const providers = new Set<unknown>();
+    const spy = spyOn(
+      TrustedRootProvider.prototype,
+      "getTrustedRoot",
+    ).mockImplementation(async function (this: TrustedRootProvider) {
+      providers.add(this);
+      return root as unknown as TrustedRoot;
+    });
+    try {
+      let now = 0;
+      const load = rootLoader(undefined, () => now);
+      await load();
+      now = HOUR;
+      await load();
+      expect(providers.size).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
