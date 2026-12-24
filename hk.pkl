@@ -8,6 +8,13 @@ local common = new Mapping<String, Step> {
     ...Base.base
 }
 
+// Behind a profile, as a new advisory must not fail an unrelated change: ci.yml
+// enables it when dependencies change, and audit.yml every week.
+local audit = new Step {
+    glob = List("package.json", "bun.lock")
+    check = "bun audit"
+}
+
 local linters = (common) {
     // CHANGELOG.md is release-please's history, no longer updated
     ["rumdl"] = (Base.base["rumdl"]) {
@@ -25,9 +32,8 @@ local linters = (common) {
         glob = List("src/**/*.ts")
         check = "bun run lint:unresolved-types"
     }
-    ["audit"] {
-        glob = List("package.json", "bun.lock")
-        check = "bun audit"
+    ["audit"] = (audit) {
+        profiles = List("audit")
     }
     // unused files, exports and dependencies; see knip.json
     ["knip"] {
@@ -48,10 +54,15 @@ hooks {
     ["pre-commit"] {
         fix = true
         stash = "git"
-        steps = linters
+        steps = (linters) {
+            ["audit"] = audit
+        }
     }
     ["pre-push"] {
-        steps = (linters) { ...Base.pre_push }
+        steps = (linters) {
+            ...Base.pre_push
+            ["audit"] = audit
+        }
     }
     ["check"] {
         steps = linters
