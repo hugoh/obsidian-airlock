@@ -34,24 +34,30 @@ describe("release workflow", () => {
 });
 
 describe("dependency audit", () => {
-  test("blocks a pull request only when it changes dependencies", () => {
+  const audit = "hk check --all --profile audit --step audit";
+  const hkConfig = readFileSync("hk.pkl", "utf8");
+
+  test("joins the lint job of a pull request that changes dependencies", () => {
     expect(job("changes")).toContain("- '{package.json,bun.lock}'");
-    expect(job("audit")).toContain("if: needs.changes.outputs.deps == 'true'");
-    expect(job("audit")).toContain("bun audit");
-    expect(job("ci-gate")).toMatch(/needs: \[.*\baudit\b.*\]/);
-    expect(job("ci-gate")).toMatch(/allowed-skips: .*\baudit\b/);
+    expect(job("hk")).toContain("needs: changes");
+    expect(job("hk")).toContain(
+      "extra-profile: ${{ needs.changes.outputs.deps == 'true' && 'audit' || '' }}",
+    );
   });
 
-  test("stays out of the lint job", () => {
-    const step = readFileSync("hk.pkl", "utf8").match(
-      /\["audit"\] \{[^}]*\}/,
-    )?.[0];
-    expect(step).toContain('profiles = List("!ci")');
+  test("needs its profile, except in the local hooks", () => {
+    expect(hkConfig).toContain(
+      '["audit"] = (audit) {\n        profiles = List("audit")',
+    );
+    for (const hook of ["pre-commit", "pre-push"]) {
+      const steps = hkConfig.split(`["${hook}"] {`)[1]?.split("\n    }\n")[0];
+      expect(steps).toContain('["audit"] = audit');
+    }
   });
 
   test("runs every week whatever changed", () => {
     const weekly = readFileSync(".github/workflows/audit.yml", "utf8");
     expect(weekly).toContain("schedule:");
-    expect(weekly).toContain("bun audit");
+    expect(weekly).toContain(`run: ${audit}`);
   });
 });

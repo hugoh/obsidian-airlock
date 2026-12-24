@@ -43,13 +43,15 @@ jobs:
               - '{package.json,bun.lock}'
 
   hk:
-    uses: hugoh/gh-workflows/.github/workflows/hk.yml@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
+    needs: changes
+    uses: hugoh/gh-workflows/.github/workflows/hk.yml@c848de5d0a3b0d96e2bf79db1baa24854f8486c5 # v1.56.0
     permissions:
       contents: read
       packages: read
       statuses: write
     with:
       pre-hk: bun install --frozen-lockfile
+      extra-profile: ${{ needs.changes.outputs.deps == 'true' && 'audit' || '' }}
 
   e2e:
     needs: changes
@@ -101,23 +103,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
-  # Only for a PR that changes dependencies, so that a new advisory never blocks
-  # an unrelated one. audit.yml checks main every week.
-  audit:
-    needs: changes
-    if: needs.changes.outputs.deps == 'true'
-    timeout-minutes: 5
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: hugoh/gh-workflows/setup@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
-
-      - run: bun audit
-
   ci-gate:
     if: always()
-    needs: [changes, hk, e2e, sigstore, audit]
+    needs: [changes, hk, e2e, sigstore]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}
@@ -125,7 +113,7 @@ jobs:
       - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}
-          allowed-skips: e2e, sigstore, audit
+          allowed-skips: e2e, sigstore
 
   version:
     needs: ci-gate
