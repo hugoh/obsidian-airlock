@@ -25,7 +25,9 @@ local linters = (common) {
         glob = List("src/**/*.ts")
         check = "bun run lint:unresolved-types"
     }
+    // CI audits in ci.yml and audit.yml: a new advisory must not fail an unrelated change
     ["audit"] {
+        profiles = List("!ci")
         glob = List("package.json", "bun.lock")
         check = "bun audit"
     }

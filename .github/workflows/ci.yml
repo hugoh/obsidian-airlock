@@ -26,6 +26,7 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ github.event_name != 'pull_request' || steps.filter.outputs.code }}
+      deps: ${{ steps.filter.outputs.deps }}
     steps:
       - id: filter
         if: github.event_name == 'pull_request'
@@ -37,6 +38,9 @@ jobs:
               - '**'
               - '!.github/**'
               - '!**/*.md'
+            # one pattern: `every` wants a file to match all of a filter's patterns
+            deps:
+              - '{package.json,bun.lock}'
 
   hk:
     uses: hugoh/gh-workflows/.github/workflows/hk.yml@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
@@ -97,9 +101,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+  # Only for a PR that changes dependencies, so that a new advisory never blocks
+  # an unrelated one. audit.yml checks main every week.
+  audit:
+    needs: changes
+    if: needs.changes.outputs.deps == 'true'
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: hugoh/gh-workflows/setup@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
+
+      - run: bun audit
+
   ci-gate:
     if: always()
-    needs: [changes, hk, e2e, sigstore]
+    needs: [changes, hk, e2e, sigstore, audit]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions: {}
@@ -107,7 +125,7 @@ jobs:
       - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}
-          allowed-skips: e2e, sigstore
+          allowed-skips: e2e, sigstore, audit
 
   version:
     needs: ci-gate
