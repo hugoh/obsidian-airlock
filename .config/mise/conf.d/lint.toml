@@ -1,0 +1,14 @@
+# Tools that only lint. Separate from mise.toml, so that ci.yml can tell that a new
+# version of one can't affect the slow jobs.
+[tools]
+hk = "2.17.0"
+uv = "0.13.17"
+arbitre = "3.1.0"
+pinact = "5.0.2"
+ghalint = "1.6.0"
+gitleaks = "8.30.1"
+typos = "1.53.0"
+rumdl = "0.4.2"
+biome = "2.6.11"
+tombi = "1.12.0"
+"github:owenlamont/ryl" = "0.30.1"

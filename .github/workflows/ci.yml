@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # e2e and sigstore test the plugin, so a PR that only touches workflows or docs skips them.
+  # e2e and sigstore test the plugin, so a PR that only touches workflows, docs or lint tools skips them.
   changes:
     timeout-minutes: 2
     runs-on: ubuntu-latest
@@ -38,6 +38,10 @@ jobs:
               - '**'
               - '!.github/**'
               - '!**/*.md'
+              - '!hk.pkl'
+              - '!.config/mise/conf.d/lint.toml'
+              - '!.{gitleaks,rumdl,ryl,typos}.toml'
+              - '!biome.json'
             # one pattern: `every` wants a file to match all of a filter's patterns
             deps:
               - '{package.json,bun.lock}'
