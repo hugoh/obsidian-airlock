@@ -61,3 +61,18 @@ describe("dependency audit", () => {
     expect(weekly).toContain(`run: ${audit}`);
   });
 });
+
+describe("lint tools", () => {
+  const lintTools = ".config/mise/conf.d/lint.toml";
+
+  test("are apart from the tools that build and test the plugin", () => {
+    expect(readFileSync(lintTools, "utf8")).toMatch(/^hk = /m);
+    expect(readFileSync("mise.toml", "utf8")).toMatch(/^bun = /m);
+    expect(readFileSync("mise.toml", "utf8")).not.toMatch(/^hk = /m);
+  });
+
+  test("do not start the slow jobs of a pull request", () => {
+    expect(job("changes")).toContain(`- '!${lintTools}'`);
+    expect(job("changes")).toContain("- '!hk.pkl'");
+  });
+});
