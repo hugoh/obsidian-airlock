@@ -2,7 +2,7 @@
 # version of one can't affect the slow jobs.
 [tools]
 hk = "2.17.0"
-uv = "0.13.17"
+uv = "0.14.0"
 arbitre = "3.1.0"
 pinact = "5.0.2"
 ghalint = "1.6.0"
