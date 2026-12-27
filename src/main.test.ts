@@ -31,6 +31,8 @@ mock.module("obsidian", () => {
     Scope,
     Setting: Stub,
     requestUrl: () => Promise.reject(new Error("no network in unit tests")),
+    setIcon: () => {},
+    setTooltip: () => {},
   };
 });
 

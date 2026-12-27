@@ -1,4 +1,12 @@
-import { apiVersion, Notice, Platform, Plugin, requestUrl } from "obsidian";
+import {
+  apiVersion,
+  Notice,
+  Platform,
+  Plugin,
+  requestUrl,
+  setIcon,
+  setTooltip,
+} from "obsidian";
 import {
   type Assessment,
   assess,
@@ -25,6 +33,7 @@ import { dueForCheck, effective, normalize, type Settings } from "./settings";
 import { AirlockSettingTab } from "./settingsTab";
 import { sigstoreVerifier } from "./sigstore";
 import { type PluginStatus, pluginStatus } from "./status";
+import { statusBarItem } from "./statusBar";
 import { checkSummary } from "./summary";
 import { deviceVerifier, verificationProblem } from "./support";
 import {
@@ -234,7 +243,7 @@ export default class AirlockPlugin extends Plugin {
     this.ribbonEl.addClass("airlock-ribbon");
     if (!Platform.isMobile) {
       this.statusEl = this.addStatusBarItem();
-      this.statusEl.addClass("mod-clickable");
+      this.statusEl.addClass("mod-clickable", "airlock-status-bar");
       this.statusEl.addEventListener("click", () => void this.openReview(null));
     }
     this.renderBadges();
@@ -704,13 +713,24 @@ export default class AirlockPlugin extends Plugin {
       }
     }
     if (this.statusEl) {
-      const text = this.gateActive
-        ? this.settings.statusBar && count
-          ? `Airlock: ${count} ready`
-          : ""
-        : "Airlock: updates are not being checked";
-      this.statusEl.setText(text);
-      this.statusEl.toggle(!!text);
+      const item = statusBarItem({
+        gateActive: this.gateActive,
+        enabled: this.settings.statusBar,
+        count,
+      });
+      this.statusEl.empty();
+      this.statusEl.toggle(!!item);
+      if (!item) return;
+      this.statusEl.dataset.state = item.state;
+      setTooltip(this.statusEl, item.tooltip, { placement: "top" });
+      setIcon(
+        this.statusEl.createSpan({ cls: "status-bar-item-icon" }),
+        item.icon,
+      );
+      if (item.text) this.statusEl.createSpan({ text: item.text });
+      if (item.badge) {
+        this.statusEl.createSpan({ cls: "airlock-badge", text: item.badge });
+      }
     }
   }
 

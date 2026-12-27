@@ -65,15 +65,26 @@
   position: relative;
 }
 
-.airlock-badge {
+.airlock-ribbon .airlock-badge {
   position: absolute;
   top: 0;
   right: 0;
+}
+
+.airlock-status-bar {
+  gap: var(--size-4-1);
+}
+
+.airlock-status-bar[data-state="unprotected"] {
+  color: var(--text-error);
+}
+
+.airlock-badge {
   min-width: 14px;
   padding: 0 3px;
   border-radius: 7px;
-  background-color: var(--interactive-accent);
-  color: var(--text-on-accent);
+  background-color: var(--color-orange);
+  color: black;
   font-size: 10px;
   line-height: 14px;
   text-align: center;
