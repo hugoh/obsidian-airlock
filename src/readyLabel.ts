@@ -8,13 +8,21 @@ function startOfDay(date: Date): number {
   ).getTime();
 }
 
+/** The date and time are written as is usual in `locale`: by default, the one Obsidian runs in. */
 export function readyLabel(
   readyAt: string | number | Date,
   now = new Date(),
+  locale?: string,
 ): string {
   const ready = new Date(readyAt);
+  if (ready <= now) return "Old enough now, waiting for the next check";
   const days = Math.round((startOfDay(ready) - startOfDay(now)) / DAY_MS);
-  const relative =
-    days <= 0 ? "today" : days === 1 ? "in 1 day" : `in ${days} days`;
-  return `Ready on ${ready.toLocaleDateString()} (${relative})`;
+  if (days > 1) {
+    return `Ready on ${ready.toLocaleDateString(locale)} (in ${days} days)`;
+  }
+  const time = ready.toLocaleTimeString(locale, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  return `Ready ${days === 0 ? "today" : "tomorrow"} at ${time}`;
 }

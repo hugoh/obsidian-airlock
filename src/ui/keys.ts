@@ -23,11 +23,22 @@ export function focusKey(root: HTMLElement, key: string | null): boolean {
   return !!found;
 }
 
+/** Null for anything but a text field: a checkbox has no selection. */
+function caretOf(el: Element | null): [number, number] | null {
+  const { selectionStart, selectionEnd } = (el ??
+    {}) as Partial<HTMLInputElement>;
+  return typeof selectionStart === "number" && typeof selectionEnd === "number"
+    ? [selectionStart, selectionEnd]
+    : null;
+}
+
 /** Redraws replace the elements, which would drop the focus. */
 export function keepingFocus(root: HTMLElement, draw: () => void) {
   const key = focusedKey(root);
+  const caret = caretOf(root.doc.activeElement);
   draw();
-  if (key !== null) focusKey(root, key);
+  if (key === null || !focusKey(root, key) || !caret) return;
+  (root.doc.activeElement as HTMLInputElement).setSelectionRange(...caret);
 }
 
 /** Marks an element so that it keeps the focus across redraws, and as an item if j and k should stop on it. */

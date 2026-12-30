@@ -9,6 +9,8 @@ async function render(gateActive: boolean, count: number) {
       const before = { gate: airlock.gateActive, pending: airlock.pending };
       airlock.gateActive = active;
       airlock.pending = Array.from({ length: ready }, () => ({
+        id: "airlock",
+        installed: airlock.manifest.version,
         assessment: { status: "ready" },
       }));
       airlock.renderBadges();
