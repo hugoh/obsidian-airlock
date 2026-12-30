@@ -16,6 +16,8 @@ describe("The review pages, from the keyboard", () => {
     );
     await browser.executeObsidian(async ({ app }) => {
       const airlock = (app as any).plugins.plugins.airlock;
+      // The startup check lists Airlock itself when a newer release is out.
+      airlock.records = {};
       airlock.pending = [
         {
           id: "demo",
