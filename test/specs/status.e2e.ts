@@ -1,26 +1,26 @@
-import { browser } from "@wdio/globals";
+import { browser, expect } from "@wdio/globals";
 import { describe, it } from "mocha";
-import { publish, resetDemoPlugin } from "./helpers";
+import { publish, resetDemoPlugin, setToken } from "./helpers";
 
-const row = (id: string, text: string) =>
+const row = (key: string, text: string) =>
   browser.waitUntil(
     () =>
       browser.execute(
-        (plugin, expected) =>
+        (id, expected) =>
           !!document
-            .querySelector(`.airlock-status tr[data-plugin="${plugin}"]`)
+            .querySelector(`.airlock-review [data-row="${id}"]`)
             ?.textContent?.includes(expected),
-        id,
+        key,
         text,
       ),
-    { timeoutMsg: `the ${id} row never showed "${text}"` },
+    { timeoutMsg: `the ${key} row never showed "${text}"` },
   );
 
-describe("The installed plugins page", () => {
-  it("shows versions, ages, attestations and the policy verdict", async () => {
+describe("The list of everything installed", () => {
+  it("shows what the last check found, without asking again", async () => {
     await resetDemoPlugin();
     await publish({ daysAgo: 3, attestation: "rejected" });
-    await browser.executeObsidian(({ app }) => {
+    await browser.executeObsidian(async ({ app }) => {
       const airlock = (app as any).plugins.plugins.airlock;
       const http = airlock.http;
       airlock.http = async (url: string, headers: object) =>
@@ -33,12 +33,36 @@ describe("The installed plugins page", () => {
               ),
             }
           : http(url, headers);
+      await airlock.check();
+      airlock.http = async () => {
+        throw new Error("no requests expected");
+      };
       (app as any).commands.executeCommandById("airlock:status");
     });
-    await row("demo", "1.0.0 · age unknown");
-    await row("demo", "2.0.0 · 3 days");
+    await row("demo", "1.0.0 → 2.0.0");
+    await row("demo", "3 days old");
     await row("demo", "failed verification");
     await row("demo", "Blocked");
     await row("airlock", "Not in the community directory");
+    expect(
+      await browser.$(".airlock-review .airlock-last-checked").getText(),
+    ).toBe("Last checked just now");
+
+    const attestationFilter = () =>
+      browser.$('.airlock-review [data-key="unattested"]').isExisting();
+    expect(await attestationFilter()).toBe(true);
+    await setToken("");
+    await browser.keys("2");
+    expect(await attestationFilter()).toBe(false);
+
+    await browser.keys("1");
+    await browser.waitUntil(
+      async () =>
+        !(await browser.$('.airlock-review [data-row="airlock"]').isExisting()),
+    );
+    await row("demo", "Blocked");
+    expect(
+      await browser.$(".airlock-review .airlock-tabs").getText(),
+    ).toContain("Updates (1)");
   });
 });

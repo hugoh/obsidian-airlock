@@ -120,10 +120,12 @@ describe("the tab row", () => {
       {
         manifest: { version: "9.8.7" },
         tokenWarning: () => null,
+        rows: () => [],
       } as never,
     );
     Object.assign(view, { contentEl: el(), page: "installed" });
-    view["status"].render = () => {};
+    for (const part of ["renderSummary", "renderToolbar", "renderList"])
+      Object.assign(view, { [part]: () => {} });
 
     view["renderPage"]();
 

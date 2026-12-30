@@ -267,7 +267,7 @@ describe("a check with a theme installed", () => {
     };
     w.local.set("airlock-trunk", trunk);
     w.local.set("airlock-unchecked", ["a"]);
-    await w.plugin.check(true);
+    await w.plugin.check("left");
     expect(w.asked).toEqual(["a"]);
     expect(w.local.get("airlock-trunk")).toEqual(trunk);
   });
@@ -479,6 +479,200 @@ describe("after a check was stopped by the rate limit", () => {
   });
 });
 
+describe("an update that Sync already brought", () => {
+  async function synced() {
+    const w = withPlugins(["a", "b"]);
+    await w.plugin.check();
+    for (const p of w.plugin.pending) p.assessment.status = "ready";
+    (w.manifests.a as { version: string }).version = "2.0.0";
+    return w;
+  }
+
+  test("is no longer listed, counted or installed", async () => {
+    const w = await synced();
+    const states = w.plugin.rows().map((r) => [r.id, r.state]);
+    expect(states).toEqual([
+      ["b", "ready"],
+      ["a", "unchecked"],
+    ]);
+    expect(w.plugin.readyCount()).toBe(1);
+    const installed: string[] = [];
+    Object.assign(w.plugin, {
+      install: async (id: string) => {
+        installed.push(id);
+        return { installed: true };
+      },
+    });
+    await w.plugin.installReady();
+    expect(installed).toEqual(["b"]);
+  });
+
+  test("does not keep a later one that is held from being listed", async () => {
+    const w = await synced();
+    const [old] = w.plugin.pending;
+    if (!old) throw new Error("no update");
+    (w.plugin as unknown as { hold(update: unknown): void }).hold({
+      ...old,
+      installed: "2.0.0",
+      latest: "3.0.0",
+      assessment: { ...old.assessment, version: "3.0.0", status: "blocked" },
+    });
+    const row = w.plugin.rows().find((r) => r.id === "a");
+    expect(row?.candidate?.version).toBe("3.0.0");
+  });
+});
+
+test("a check redraws the lists once, when it has results", async () => {
+  const w = withPlugins(["a", "b", "c"]);
+  let redraws = 0;
+  Object.assign(w.plugin, { refreshViews: () => redraws++ });
+  await w.plugin.check();
+  expect(redraws).toBe(1);
+});
+
+describe("between regular checks", () => {
+  const T0 = Date.parse("2026-06-30T12:00:00Z");
+  const HOUR = 3_600_000;
+  afterEach(() => {
+    setSystemTime();
+  });
+  async function checked() {
+    setSystemTime(new Date(T0));
+    const w = withPlugins(["a", "b"]);
+    await w.plugin.check();
+    w.asked.length = 0;
+    const record = w.plugin.records.b;
+    if (!record) throw new Error("not recorded");
+    // Old enough an hour from now.
+    const date = T0 + HOUR - 7 * 24 * HOUR;
+    w.plugin.records.b = { ...record, newest: { version: "3.0.0", date } };
+    const tick = async (hours: number) => {
+      setSystemTime(new Date(T0 + hours * HOUR));
+      await (
+        w.plugin as unknown as { checkIfDue(): Promise<void> }
+      ).checkIfDue();
+      return w.asked.splice(0);
+    };
+    return { ...w, tick };
+  }
+
+  test("only what came of age is checked again, once", async () => {
+    const w = await checked();
+    w.onReleases(() => Promise.reject(new Error("offline")));
+    expect(await w.tick(0.5)).toEqual([]);
+    expect(await w.tick(1)).toEqual(["b"]);
+    expect(await w.tick(1.25)).toEqual([]);
+    expect(w.plugin.pending.map((p) => p.id).sort()).toEqual(["a", "b"]);
+  });
+
+  test("that does not count as the regular check", async () => {
+    const w = await checked();
+    await w.tick(1);
+    expect(w.plugin.lastChecked()).toBe(T0);
+    expect(await w.tick(12)).toEqual(["a", "b"]);
+  });
+
+  test("a rate limit leaves it for the next time, and nothing else", async () => {
+    const w = await checked();
+    w.onReleases(async () => {
+      w.plugin.github.rateLimits++;
+      throw new RateLimitError(false);
+    });
+    expect(await w.tick(1)).toEqual(["b"]);
+    expect(w.local.get("airlock-retry-at")).toBeNull();
+    expect(await w.tick(1.25)).toEqual(["b"]);
+  });
+
+  test("asking for a full check during it still gets one", async () => {
+    const w = await checked();
+    setSystemTime(new Date(T0 + HOUR));
+    const partial = w.plugin.check(new Set(["b"]));
+    await Promise.all([partial, w.plugin.check()]);
+    expect(w.asked).toEqual(["b", "a", "b"]);
+  });
+});
+
+describe("changing the policy", () => {
+  globalThis.window ??= globalThis as unknown as Window & typeof globalThis;
+  const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
+  function watching() {
+    const w = withPlugins(["a"]);
+    Object.assign(w.plugin, { policyDelayMs: 5, register: () => {} });
+    (w.plugin as unknown as { watchPolicy(): void }).watchPolicy();
+    return w;
+  }
+
+  test.each([
+    [{ minAgeDays: 3 }],
+    [{ mode: "require" }],
+    [{ overrides: { a: { minAgeDays: 1 } } }],
+  ])("to %p checks everything again, once", async (patch) => {
+    const w = watching();
+    await w.plugin.updateSettings({ minAgeDays: 30 });
+    await w.plugin.updateSettings(patch);
+    await settled();
+    expect(w.asked).toEqual(["a"]);
+  });
+
+  test("a new token does too, even under the same name", async () => {
+    const w = watching();
+    Object.assign(w.plugin, { token: () => "typed" });
+    await w.plugin.updateSettings({ tokenSecret: "" });
+    await settled();
+    expect(w.asked).toEqual(["a"]);
+  });
+
+  test("other settings do not", async () => {
+    const w = watching();
+    await w.plugin.updateSettings({ notice: false, checkHours: 3 });
+    await w.plugin.updateSettings({ repos: { a: "o/a" } });
+    await settled();
+    expect(w.asked).toEqual([]);
+  });
+
+  test("during a check starts another, as that one used the old policy", async () => {
+    const w = watching();
+    w.onReleases(settled);
+    const running = w.plugin.check();
+    await w.plugin.updateSettings({ mode: "require" });
+    await running;
+    await settled();
+    await settled();
+    expect(w.asked).toEqual(["a", "a"]);
+  });
+
+  test("does not reuse what was decided under the old one", async () => {
+    const w = watching();
+    const deps = w.plugin.deps.bind(w.plugin);
+    let old = true;
+    Object.assign(w.plugin, {
+      deps: (installed: never) => ({
+        ...deps(installed),
+        minAgeMs: Number.MAX_SAFE_INTEGER / 2,
+        releaseByTag: () => {
+          if (old) return Promise.reject(new Error("not needed"));
+          return Promise.resolve(null);
+        },
+      }),
+    });
+    await w.plugin.check();
+    const [first] = w.plugin.pending;
+    if (!first) throw new Error("no update");
+    first.assessment = {
+      ...first.assessment,
+      status: "too-new",
+      readyAt: Date.parse("2020-01-01") + Number.MAX_SAFE_INTEGER / 2,
+      attestations: { "main.js": "skipped" },
+    };
+    old = false;
+    await w.plugin.check();
+    expect(w.plugin.pending[0]?.assessment.status).toBe("too-new");
+    await w.plugin.updateSettings({ mode: "require" });
+    await settled();
+    expect(w.plugin.pending[0]?.assessment.status).toBe("blocked");
+  });
+});
+
 describe("the recommendation to add a token", () => {
   const warning = (plugins: number, token: string | null) => {
     const w = withPlugins(Array.from({ length: plugins }, (_, i) => `p${i}`));
@@ -501,19 +695,68 @@ describe("the recommendation to add a token", () => {
   });
 });
 
-describe("results version", () => {
-  test("goes up whenever results change, so views know to reload", () => {
-    const { plugin } = make();
-    Object.assign(plugin, {
-      app: {
-        saveLocalStorage: () => {},
-        workspace: { getLeavesOfType: () => [] },
-      },
-    });
-    const before = plugin.resultsVersion;
-    plugin.changed();
-    expect(plugin.resultsVersion).toBe(before + 1);
+describe("what a check saves about each installed plugin", () => {
+  test("covers those with an update, and those not in the directory", async () => {
+    const w = withPlugins(["a", "b"]);
+    w.plugin.communityRepos = async () => new Map([["a", "o/a"]]);
+    await w.plugin.check();
+    expect(w.plugin.records.a?.newest?.version).toBe("2.0.0");
+    expect(w.plugin.records.b?.repo).toBeNull();
+    expect(w.local.get("airlock-records")).toEqual(w.plugin.records);
   });
+
+  test("keeps what was known when a plugin fails, with the reason", async () => {
+    const w = withPlugins(["a"]);
+    await w.plugin.check();
+    w.onReleases(() => Promise.reject(new Error("offline")));
+    await w.plugin.check();
+    expect(w.plugin.records.a?.newest?.version).toBe("2.0.0");
+    expect(w.plugin.records.a?.failure).toContain("offline");
+    w.onReleases(() => Promise.resolve());
+    await w.plugin.check();
+    expect(w.plugin.records.a?.failure).toBeUndefined();
+  });
+
+  test("forgets plugins that are gone", async () => {
+    const w = withPlugins(["a", "b"]);
+    await w.plugin.check();
+    delete w.manifests.b;
+    await w.plugin.check();
+    expect(Object.keys(w.plugin.records)).toEqual(["a"]);
+  });
+
+  test("does not describe a version that was replaced while it ran", async () => {
+    const w = withPlugins(["a"]);
+    w.onReleases(async () => {
+      (w.manifests.a as { version: string }).version = "2.0.0";
+    });
+    await w.plugin.check();
+    expect(w.plugin.records.a).toBeUndefined();
+  });
+
+  test("is gathered soon after updating from a version that did not save it", async () => {
+    const w = withPlugins(["a"]);
+    w.local.set("airlock-last-check", Date.now());
+    const tick = () =>
+      (w.plugin as unknown as { checkIfDue(): Promise<void> }).checkIfDue();
+    await tick();
+    expect(w.asked).toEqual(["a"]);
+    await tick();
+    expect(w.asked).toEqual(["a"]);
+  });
+});
+
+test("a first check that fails is tried again soon", async () => {
+  const w = withPlugins(["a"]);
+  w.local.set("airlock-last-check", Date.now());
+  const repos = w.plugin.communityRepos;
+  w.plugin.communityRepos = () => Promise.reject(new Error("offline"));
+  const tick = () =>
+    (w.plugin as unknown as { checkIfDue(): Promise<void> }).checkIfDue();
+  await tick();
+  w.plugin.communityRepos = repos;
+  await tick();
+  expect(w.asked).toEqual(["a"]);
 });
 
 describe("forgetting a pinned repository", () => {
@@ -810,6 +1053,7 @@ describe("an update Obsidian does not start", () => {
     Object.assign(plugin, {
       manifest: { id: "airlock" },
       assessVersion: async () => ({
+        version: "2.0.0",
         status: "ready",
         digests: {},
         attestations: { "main.js": "valid" },
@@ -871,7 +1115,22 @@ describe("an update Obsidian does not start", () => {
 
   test("one that starts stays", async () => {
     const w = running([]);
+    w.plugin.records = {
+      demo: {
+        version: "1.0.0",
+        repo: "o/demo",
+        released: true,
+        date: null,
+        attestation: "none",
+        newest: null,
+        beta: null,
+      },
+    };
     await w.plugin.install("demo", "o/demo", "2.0.0");
+    expect(w.plugin.records.demo).toMatchObject({
+      version: "2.0.0",
+      attestation: "valid",
+    });
     expect(w.file("main.js")).toBe("new");
     expect(w.manifests.demo?.version).toBe("2.0.0");
     expect(w.plugins).toHaveProperty("demo");
@@ -895,6 +1154,14 @@ describe("installing all ready updates", () => {
     },
     ...(theme && { theme }),
   });
+  const app = {
+    plugins: {
+      manifests: Object.fromEntries(
+        ["a", "b", "airlock"].map((id) => [id, { id, version: "1.0.0" }]),
+      ),
+    },
+    customCss: { themes: { Ink: { version: "1.0.0" } } },
+  };
 
   test("leaves Airlock for last, as updating it replaces the running copy", async () => {
     const { plugin } = make();
@@ -905,6 +1172,7 @@ describe("installing all ready updates", () => {
     };
     Object.assign(plugin, {
       manifest: { id: "airlock" },
+      app,
       pending: [ready("a"), ready("airlock"), ready("b"), ready("Ink", true)],
       install: (id: string) => install(id),
       installThemeUpdate: ({ name }: { name: string }) => install(name),
@@ -921,6 +1189,7 @@ describe("installing all ready updates", () => {
     let second: Promise<void> | undefined;
     Object.assign(plugin, {
       manifest: { id: "airlock" },
+      app,
       pending: [ready("a"), ready("b")],
       refreshViews: () => steps.push(plugin.installing),
       install: async (id: string) => {
@@ -949,6 +1218,8 @@ describe("updates the gate holds back", () => {
     const opened: unknown[] = [];
     Object.assign(plugin, {
       app: {
+        plugins: { manifests: {} },
+        customCss: { themes: { Ink: { version: "1.0.0" } } },
         setting: { close: () => {} },
         saveLocalStorage: () => {},
         workspace: { getLeavesOfType: () => [] },

@@ -29,10 +29,18 @@ import { writePluginFiles } from "./installer";
 import { restorePending } from "./pending";
 import { runPool } from "./pool";
 import { progressLabel } from "./progress";
+import {
+  afterInstall,
+  askingOnce,
+  emptyRecord,
+  type InstalledRecord,
+  recordOf,
+  restoreRecords,
+} from "./record";
+import { buildRows, cameOfAge, pendingKey, type Row, themeKey } from "./rows";
 import { dueForCheck, effective, normalize, type Settings } from "./settings";
 import { AirlockSettingTab } from "./settingsTab";
 import { sigstoreVerifier } from "./sigstore";
-import { type PluginStatus, pluginStatus } from "./status";
 import { statusBarItem } from "./statusBar";
 import { checkSummary } from "./summary";
 import { deviceVerifier, verificationProblem } from "./support";
@@ -42,7 +50,7 @@ import {
   type ThemeDeps,
   type ThemeInfo,
 } from "./themes";
-import { INSTALLED_FILES, THEME } from "./types";
+import { INSTALLED_FILES, type Kind, PLUGIN, THEME } from "./types";
 import type { TimedProgress } from "./ui/progressBar";
 import { REVIEW_VIEW, ReviewView, type Target } from "./ui/reviewView";
 
@@ -82,9 +90,6 @@ export interface CustomCss {
   installTheme(info: ThemeInfo, version?: string | null): Promise<void>;
 }
 
-/** Where a theme's settings are kept, next to the plugins' ids. */
-const themeKey = (name: string) => `theme:${name}`;
-
 export interface PendingUpdate extends Update {
   /** A plugin's id, or a theme's name. */
   id: string;
@@ -95,7 +100,7 @@ export interface PendingUpdate extends Update {
 }
 
 /** Something installed that a check looks for updates to. */
-interface Item {
+export interface Item {
   /** Where its settings are kept: a plugin's id, or `theme:` and a theme's name. */
   key: string;
   id: string;
@@ -104,7 +109,8 @@ interface Item {
   theme: boolean;
 }
 
-const pendingKey = (p: PendingUpdate) => (p.theme ? themeKey(p.id) : p.id);
+/** Everything, what a rate limit left unchecked, or the items with these keys. */
+type Scope = "all" | "left" | Set<string>;
 
 type Outcome =
   | { kind: "skipped" }
@@ -114,6 +120,7 @@ type Outcome =
       repo: string;
       version: string;
       update: Update | null;
+      record: InstalledRecord | null;
       failure: string | null;
     };
 
@@ -121,9 +128,12 @@ export default class AirlockPlugin extends Plugin {
   settings!: Settings;
   private loaded = false;
   pending: PendingUpdate[] = [];
-  /** Goes up whenever results change, so views that cache their own data know to reload. */
-  resultsVersion = 0;
+  /** What the last check found about everything installed, by `Item.key`. */
+  records: Record<string, InstalledRecord> = {};
+  /** What went wrong with the last check as a whole. */
   errors: string[] = [];
+  /** What went wrong with single plugins and themes in the last check. */
+  private failures: string[] = [];
   private checked = 0;
   checkConcurrency = 4;
   progress: TimedProgress | null = null;
@@ -163,6 +173,17 @@ export default class AirlockPlugin extends Plugin {
     ),
   );
   private checking: Promise<void> | null = null;
+  /** What the running check covers, and the policy it started with. */
+  private running: { scope: Scope; policy: string } | null = null;
+  /** The policy behind the current results. */
+  private checkedPolicy: string | null = null;
+  /** The last policy seen, once changes to it are watched. */
+  private seenPolicy: string | null = null;
+  private policyTimer: number | null = null;
+  /** Long enough not to check with half a token or number. */
+  policyDelayMs = 2000;
+  /** Releases that came of age up to then were checked. */
+  private agedUntil = 0;
   gateActive = false;
   private ribbonEl: HTMLElement | null = null;
   private statusEl: HTMLElement | null = null;
@@ -180,6 +201,11 @@ export default class AirlockPlugin extends Plugin {
   private token(): string | null {
     const id = this.settings.tokenSecret;
     return (id && this.app.secretStorage.getSecret(id)) || null;
+  }
+
+  /** Without a token, attestations are not looked up. */
+  hasToken(): boolean {
+    return this.token() !== null;
   }
 
   tokenWarning(): string | null {
@@ -254,7 +280,7 @@ export default class AirlockPlugin extends Plugin {
     });
     this.addCommand({
       id: "status",
-      name: "Show installed status",
+      name: "Show all installed plugins and themes",
       callback: () => void this.openReview(null, "installed"),
     });
     this.addCommand({
@@ -269,7 +295,11 @@ export default class AirlockPlugin extends Plugin {
       this.pending = restorePending(
         this.app.loadLocalStorage("airlock-pending"),
       );
+      this.records = restoreRecords(
+        this.app.loadLocalStorage("airlock-records"),
+      );
       this.renderBadges();
+      this.watchPolicy();
       void this.checkIfDue();
       this.registerInterval(
         window.setInterval(() => void this.checkIfDue(), 15 * 60_000),
@@ -285,6 +315,34 @@ export default class AirlockPlugin extends Plugin {
     this.settings = normalize({ ...this.settings, ...patch });
     await this.saveData(this.settings);
     this.renderBadges();
+    this.recheckIfPolicyChanged();
+  }
+
+  /** What decides the results besides the releases. In memory only: it has the token. */
+  private policy(): string {
+    const { minAgeDays, mode, overrides } = this.settings;
+    return JSON.stringify([minAgeDays, mode, overrides, this.token()]);
+  }
+
+  private watchPolicy() {
+    this.seenPolicy = this.policy();
+    this.checkedPolicy = this.seenPolicy;
+    this.register(() => {
+      if (this.policyTimer !== null) window.clearTimeout(this.policyTimer);
+      this.seenPolicy = null;
+    });
+  }
+
+  private recheckIfPolicyChanged() {
+    if (this.seenPolicy === null) return;
+    const policy = this.policy();
+    if (policy === this.seenPolicy) return;
+    this.seenPolicy = policy;
+    if (this.policyTimer !== null) window.clearTimeout(this.policyTimer);
+    this.policyTimer = window.setTimeout(() => {
+      this.policyTimer = null;
+      void this.check();
+    }, this.policyDelayMs);
   }
 
   override async onExternalSettingsChange() {
@@ -306,6 +364,7 @@ export default class AirlockPlugin extends Plugin {
     incoming.repoIds = { ...repoIds, ...incoming.repoIds };
     this.settings = incoming;
     this.renderBadges();
+    this.recheckIfPolicyChanged();
   }
 
   deps(plugin: Installed): Deps {
@@ -346,7 +405,7 @@ export default class AirlockPlugin extends Plugin {
       },
       now: () => Date.now(),
       appVersion: apiVersion,
-      checkAttestations: this.token() !== null,
+      checkAttestations: this.hasToken(),
       ...effective(this.settings, key),
     };
   }
@@ -517,6 +576,7 @@ export default class AirlockPlugin extends Plugin {
     await this.pin(key, info.repo, assessment.repoId);
     delete css.updates[info.name];
     await css.readThemes();
+    this.recordInstall(key, assessment, THEME);
     this.pending = this.pending.filter((p) => !(p.theme && p.id === info.name));
     this.changed();
     return { installed: true, assessment };
@@ -577,7 +637,7 @@ export default class AirlockPlugin extends Plugin {
   }
 
   readyCount(): number {
-    return this.pending.filter(isReady).length;
+    return this.ready().length;
   }
 
   async installReady() {
@@ -606,9 +666,7 @@ export default class AirlockPlugin extends Plugin {
     // Updating Airlock starts a new copy, which would not know what this one installs after that.
     const isSelf = (p: PendingUpdate) => !p.theme && p.id === this.manifest.id;
     const { installed, held, failed } = await installAll(
-      this.pending
-        .filter(isReady)
-        .sort((a, b) => Number(isSelf(a)) - Number(isSelf(b))),
+      this.ready().sort((a, b) => Number(isSelf(a)) - Number(isSelf(b))),
       async (p) =>
         (p.theme
           ? await this.installThemeUpdate(
@@ -636,6 +694,7 @@ export default class AirlockPlugin extends Plugin {
   private hold(update: PendingUpdate) {
     const { files: _files, ...assessment } = update.assessment;
     const held = { ...update, assessment };
+    this.pending = this.current();
     const at = this.pending.findIndex(
       (p) => pendingKey(p) === pendingKey(held),
     );
@@ -701,11 +760,11 @@ export default class AirlockPlugin extends Plugin {
     }
     await workspace.revealLeaf(leaf);
     workspace.setActiveLeaf(leaf, { focus: true });
-    if (leaf.view instanceof ReviewView) leaf.view.show(target, page);
+    if (leaf.view instanceof ReviewView) leaf.view.showUnfiltered(target, page);
   }
 
   private renderBadges() {
-    const count = this.pending.filter(isReady).length;
+    const count = this.readyCount();
     if (this.ribbonEl) {
       this.ribbonEl.querySelector(".airlock-badge")?.remove();
       if (this.settings.ribbon && count) {
@@ -774,11 +833,21 @@ export default class AirlockPlugin extends Plugin {
     await this.recordAttested(id, assessment, approval);
     await this.pin(id, repo, assessment.repoId);
     delete this.manager.updates[id];
+    this.recordInstall(id, assessment, PLUGIN);
     this.pending = this.pending.filter((p) => p.theme || p.id !== id);
     this.changed();
     // Last: this copy of Airlock stops here.
     if (running && isSelf) await this.restartSelf();
     return { installed: true, assessment };
+  }
+
+  private recordInstall(key: string, assessment: Assessment, kind: Kind) {
+    const before = this.records[key];
+    if (!before) return;
+    this.records = {
+      ...this.records,
+      [key]: afterInstall(before, assessment, kind.primary),
+    };
   }
 
   private async installedFiles(dir: string) {
@@ -816,18 +885,45 @@ export default class AirlockPlugin extends Plugin {
   private async checkIfDue() {
     const retryAt = Number(this.app.loadLocalStorage("airlock-retry-at") ?? 0);
     if (retryAt) {
-      if (Date.now() >= retryAt) await this.check(true);
+      if (Date.now() >= retryAt) await this.check("left");
       return;
     }
-    const last = Number(this.app.loadLocalStorage("airlock-last-check") ?? 0);
-    if (dueForCheck(last, this.settings.checkHours, Date.now())) {
+    const last = this.lastChecked();
+    // Earlier versions of Airlock saved only updates, so the page would have nothing else to list.
+    const neverRecorded = Object.keys(this.records).length === 0;
+    if (
+      neverRecorded ||
+      dueForCheck(last, this.settings.checkHours, Date.now())
+    ) {
       await this.check();
+      return;
     }
+    const aged = cameOfAge(this.pending, this.records, {
+      since: Math.max(last, this.agedUntil),
+      now: Date.now(),
+      minAgeMs: (key) => effective(this.settings, key).minAgeMs,
+    });
+    if (aged.size) await this.check(aged);
   }
 
-  check(resuming = false): Promise<void> {
-    this.checking ??= this.runCheck(resuming).finally(() => {
+  /** When everything was last checked; 0 if never. */
+  lastChecked(): number {
+    return Number(this.app.loadLocalStorage("airlock-last-check") ?? 0);
+  }
+
+  check(scope: Scope = "all"): Promise<void> {
+    const { checking, running } = this;
+    if (checking) {
+      const covered =
+        scope !== "all" ||
+        (running?.scope === "all" && running.policy === this.policy());
+      return covered ? checking : checking.then(() => this.check());
+    }
+    const policy = this.policy();
+    this.running = { scope, policy };
+    this.checking = this.runCheck(scope, policy).finally(() => {
       this.checking = null;
+      this.running = null;
     });
     return this.checking;
   }
@@ -849,28 +945,12 @@ export default class AirlockPlugin extends Plugin {
     notice.setMessage(
       checkSummary({
         pending: this.pending,
-        errors: this.errors,
+        errors: [...this.errors, ...this.failures],
         checked: this.checked,
         skipped: this.skipped,
       }),
     );
     window.setTimeout(() => notice.hide(), 8000);
-  }
-
-  statusOf(id: string, repo: string): Promise<PluginStatus> {
-    const version = this.manager.manifests[id]?.version;
-    if (!version) throw new Error(`${id} is not installed`);
-    const installed = { id, repo, version };
-    return pluginStatus(installed, this.deps(installed));
-  }
-
-  themeStatusOf(name: string, repo: string): Promise<PluginStatus> {
-    const version = this.customCss.themes[name]?.version;
-    if (!version) throw new Error(`the theme ${name} is not installed`);
-    return pluginStatus(
-      { id: name, repo, version, kind: THEME },
-      this.themeDeps(name),
-    );
   }
 
   async communityRepos(): Promise<Map<string, string>> {
@@ -927,6 +1007,27 @@ export default class AirlockPlugin extends Plugin {
     ];
   }
 
+  /** Everything installed, from what the last check found: this asks GitHub nothing. */
+  rows(): Row[] {
+    return buildRows(this.items(), this.current(), this.records, {
+      now: Date.now(),
+      minAgeMs: (key) => effective(this.settings, key).minAgeMs,
+    });
+  }
+
+  /** Listed updates to what is installed now: Sync may have changed that since the last check. */
+  private current(): PendingUpdate[] {
+    // An old-style theme has no version; its update is listed with an empty one.
+    return this.pending.filter(
+      (p) =>
+        (this.installedVersion(p) ?? (p.theme ? "" : null)) === p.installed,
+    );
+  }
+
+  private ready(): PendingUpdate[] {
+    return this.current().filter(isReady);
+  }
+
   /** The version installed now, or null if it no longer is. */
   private installedVersion(p: PendingUpdate): string | null {
     if (!p.theme) return this.manager.manifests[p.id]?.version ?? null;
@@ -937,24 +1038,29 @@ export default class AirlockPlugin extends Plugin {
    * Plugins a rate-limited check did not get to come first. A scheduled resume
    * checks only those: going round again would hit the limit again every time.
    */
-  private toCheck(resuming: boolean): Item[] {
+  private toCheck(scope: Scope): Item[] {
     const items = this.items();
+    if (scope instanceof Set) return items.filter((m) => scope.has(m.key));
     const unchecked = new Set(
       (this.app.loadLocalStorage("airlock-unchecked") as string[] | null) ?? [],
     );
     const left = items.filter((m) => unchecked.has(m.key));
     const rest = items.filter((m) => !unchecked.has(m.key));
-    return resuming ? left : [...left, ...rest];
+    return scope === "left" ? left : [...left, ...rest];
   }
 
-  private async runCheck(resuming: boolean) {
+  private async runCheck(scope: Scope, policy: string) {
+    const begun = Date.now();
+    const samePolicy = policy === this.checkedPolicy;
     const known = new Set(this.pending.map(key));
     const pending: PendingUpdate[] = [];
     const errors: string[] = [];
+    const failures: string[] = [];
+    const found: Record<string, InstalledRecord> = {};
     this.checked = 0;
     this.skipped = [];
     try {
-      const items = this.toCheck(resuming);
+      const items = this.toCheck(scope);
       const [repos, themes] = await Promise.all([
         this.communityRepos(),
         items.some((item) => item.theme)
@@ -992,28 +1098,32 @@ export default class AirlockPlugin extends Plugin {
           }
           const limits = this.github.rateLimits;
           let update: Update | null = null;
+          let record: InstalledRecord | null = null;
           let failure: string | null = null;
           try {
             const previous = this.pending.find(
               (p) =>
+                samePolicy &&
                 pendingKey(p) === item.key &&
                 p.repo === repo &&
                 p.installed === item.version,
             )?.assessment;
-            if (item.theme) {
-              update = await findThemeUpdate(
-                { name: item.id, repo, version: item.version },
-                this.themeDeps(item.id),
-                previous,
-              );
-            } else {
-              const installed = { id: item.id, repo, version: item.version };
-              update = await findUpdate(
-                installed,
-                this.deps(installed),
-                previous,
-              );
-            }
+            const installed = { id: item.id, repo, version: item.version };
+            const deps = askingOnce(
+              item.theme ? this.themeDeps(item.id) : this.deps(installed),
+            );
+            update = item.theme
+              ? await findThemeUpdate(
+                  { name: item.id, repo, version: item.version },
+                  deps,
+                  previous,
+                )
+              : await findUpdate(installed, deps, previous);
+            record = await recordOf(
+              { ...installed, kind: item.theme ? THEME : PLUGIN },
+              deps,
+              update !== null,
+            );
           } catch (e) {
             failure = String(e);
           }
@@ -1021,13 +1131,20 @@ export default class AirlockPlugin extends Plugin {
           finish();
           return limited
             ? { kind: "limited" }
-            : { kind: "checked", repo, version: item.version, update, failure };
+            : {
+                kind: "checked",
+                repo,
+                version: item.version,
+                update,
+                record,
+                failure,
+              };
         },
         () => this.github.rateLimits > limitsBefore,
       );
       // Plugins and themes that are no longer installed, or no longer in the directory.
-      // A resumed check may not have loaded the theme list, so it cannot tell.
-      if (themes && !resuming) {
+      // A partial check may not have loaded the theme list, so it cannot tell.
+      if (themes && scope === "all") {
         this.github.keepTrunkVersions(
           this.items().flatMap((item) => {
             const repo = repoOf(item);
@@ -1039,7 +1156,10 @@ export default class AirlockPlugin extends Plugin {
       for (const [i, item] of manifests.entries()) {
         const outcome = outcomes[i];
         const before = this.pending.filter((p) => pendingKey(p) === item.key);
-        if (outcome?.kind === "skipped") continue;
+        if (outcome?.kind === "skipped") {
+          found[item.key] = emptyRecord(item.version, null);
+          continue;
+        }
         if (!outcome || outcome.kind === "limited") {
           unchecked.push(item.key);
           pending.push(...before);
@@ -1047,9 +1167,20 @@ export default class AirlockPlugin extends Plugin {
         }
         this.checked++;
         if (outcome.failure) {
-          errors.push(`${item.name}: ${outcome.failure}`);
+          failures.push(`${item.name}: ${outcome.failure}`);
           pending.push(...before);
-        } else if (outcome.update) {
+          const known = this.records[item.key];
+          found[item.key] = {
+            ...(known?.version === item.version
+              ? known
+              : emptyRecord(item.version, outcome.repo)),
+            repo: outcome.repo,
+            failure: outcome.failure,
+          };
+          continue;
+        }
+        if (outcome.record) found[item.key] = outcome.record;
+        if (outcome.update) {
           const { update, repo } = outcome;
           const { files: _files, ...assessment } = update.assessment;
           pending.push({
@@ -1064,7 +1195,11 @@ export default class AirlockPlugin extends Plugin {
         }
       }
       if (unchecked.length) {
-        errors.push(new RateLimitError(this.token() !== null).message);
+        errors.push(new RateLimitError(this.hasToken()).message);
+      }
+      if (scope instanceof Set) {
+        if (!unchecked.length) this.agedUntil = begun;
+      } else if (unchecked.length) {
         this.app.saveLocalStorage("airlock-unchecked", unchecked);
         this.app.saveLocalStorage(
           "airlock-retry-at",
@@ -1074,10 +1209,12 @@ export default class AirlockPlugin extends Plugin {
         this.app.saveLocalStorage("airlock-unchecked", null);
         this.app.saveLocalStorage("airlock-retry-at", null);
         this.app.saveLocalStorage("airlock-last-check", Date.now());
+        this.checkedPolicy = policy;
       }
     } catch (e) {
       this.setProgress(null);
       this.errors = [String(e)];
+      this.failures = [];
       this.changed();
       return;
     }
@@ -1086,6 +1223,15 @@ export default class AirlockPlugin extends Plugin {
       (p) => this.installedVersion(p) === p.installed,
     );
     this.errors = errors;
+    this.failures = failures;
+    // What was installed or removed while this ran is not what it looked at.
+    this.records = Object.fromEntries(
+      this.items().flatMap(({ key, version }) => {
+        const record =
+          found[key]?.version === version ? found[key] : this.records[key];
+        return record ? [[key, record]] : [];
+      }),
+    );
     this.changed();
     const fresh = this.pending.filter((p) => isReady(p) && !known.has(key(p)));
     if (this.settings.notice && fresh.length) {
@@ -1096,8 +1242,8 @@ export default class AirlockPlugin extends Plugin {
   }
 
   changed() {
-    this.resultsVersion++;
     this.app.saveLocalStorage("airlock-pending", this.pending);
+    this.app.saveLocalStorage("airlock-records", this.records);
     this.renderBadges();
     this.refreshViews();
   }
@@ -1110,13 +1256,17 @@ export default class AirlockPlugin extends Plugin {
   private setProgress(progress: TimedProgress | null) {
     this.progress = progress;
     for (const listener of this.progressListeners) listener(progress);
-    this.refreshViews();
+    for (const view of this.reviewViews()) view.renderProgress();
   }
 
   private refreshViews() {
-    for (const leaf of this.app.workspace.getLeavesOfType(REVIEW_VIEW)) {
-      if (leaf.view instanceof ReviewView) leaf.view.refresh();
-    }
+    for (const view of this.reviewViews()) view.refresh();
+  }
+
+  private reviewViews(): ReviewView[] {
+    return this.app.workspace
+      .getLeavesOfType(REVIEW_VIEW)
+      .flatMap(({ view }) => (view instanceof ReviewView ? [view] : []));
   }
 }
 

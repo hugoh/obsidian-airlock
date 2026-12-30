@@ -8,11 +8,11 @@ import {
   Setting,
   type WorkspaceLeaf,
 } from "obsidian";
+import { ago } from "../ago";
 import { type Assessment, errorMessage } from "../assess";
 import type { Approval } from "../gate";
 import { NEW_TOKEN_URL } from "../github";
 import type AirlockPlugin from "../main";
-import type { PendingUpdate } from "../main";
 import { type NoteBlock, parseNotes, type Span } from "../notes";
 import { readyLabel } from "../readyLabel";
 import {
@@ -22,16 +22,23 @@ import {
   shippedDiff,
   showHidden,
 } from "../review";
+import { type Filter, visibleRows } from "../rows";
 import {
   assessTheme,
   NO_RELEASE,
   type ThemeInfo,
   themeChanges,
 } from "../themes";
+import {
+  ATTESTATION_LABELS,
+  ATTESTATION_TONES,
+  ICONS,
+  type Tone,
+} from "./attestation";
 import { focusedKey, focusKey, keepingFocus, keyed, moveFocus } from "./keys";
 import { renderPatch } from "./patch";
 import { renderProgress } from "./progressBar";
-import { StatusTable } from "./statusTable";
+import { renderRows, STATUS_LABELS } from "./rowList";
 
 export const REVIEW_VIEW = "airlock-review";
 
@@ -57,47 +64,21 @@ interface Subject {
   };
 }
 
-/** The review target for a listed update at `version`. */
-function targetOf(p: PendingUpdate, version: string): Target {
-  return p.theme
-    ? { theme: { name: p.id, repo: p.repo }, version: version || null }
-    : { id: p.id, repo: p.repo, version };
-}
-
-const STATUS_LABELS: Record<Assessment["status"], string> = {
-  ready: "Ready",
-  warn: "Ready, with warnings",
-  "too-new": "Too new",
-  blocked: "Blocked",
-  retry: "Could not check",
-  incompatible: "Incompatible",
-};
-
-const ATTESTATION_LABELS = {
-  valid: "attestation verified",
-  present: "attestation present, signature not verified",
-  none: "no attestation",
-  invalid: "attestation FAILED verification",
-  unknown: "attestation could not be checked",
-  skipped: "attestation not checked (no GitHub token)",
-};
+const FILTER_KEY = "filter";
 
 const SHORTCUTS = [
   ["j / k", "Next or previous update, or file in Source changes"],
   ["Enter", "Press the selected button, or open the selected file"],
   ["Tab", "Move through every control"],
-  ["1 2 3", "Switch pages or tabs"],
-  ["Esc", "Back to the list"],
+  ["1 2 3", "Switch lists or tabs"],
+  ["/", "Filter by name"],
+  ["Esc", "Back to the list, or clear the filter"],
   ["r", "Check now"],
   ["e", "Expand or collapse all files"],
   ["i", "Select Install; press Enter to run it"],
   ["a", "Select Install all ready; press Enter to run it"],
   ["?", "Show these keys"],
 ] as const;
-
-type Tone = "ok" | "warn" | "error";
-
-const ICONS: Record<Tone, string> = { ok: "✓", warn: "⚠", error: "✗" };
 
 const STATUS_TONES: Record<Assessment["status"], Tone> = {
   ready: "ok",
@@ -106,15 +87,6 @@ const STATUS_TONES: Record<Assessment["status"], Tone> = {
   blocked: "error",
   retry: "warn",
   incompatible: "error",
-};
-
-const ATTESTATION_TONES: Record<keyof typeof ATTESTATION_LABELS, Tone> = {
-  valid: "ok",
-  present: "warn",
-  none: "warn",
-  invalid: "error",
-  unknown: "warn",
-  skipped: "error",
 };
 
 function check(
@@ -134,7 +106,12 @@ export class ReviewView extends ItemView {
   private target: Target | null = null;
   private generation = 0;
   private page: "updates" | "installed" = "updates";
-  private status: StatusTable;
+  private query = "";
+  private unattested = false;
+  private listEl: HTMLElement | null = null;
+  private checkedEl: HTMLElement | null = null;
+  private progressEl: HTMLElement | null = null;
+  private checkButton: HTMLButtonElement | null = null;
   /** The item of the list a review was opened from. */
   private returnTo: string | null = null;
 
@@ -143,14 +120,15 @@ export class ReviewView extends ItemView {
     private plugin: AirlockPlugin,
   ) {
     super(leaf);
-    this.status = new StatusTable(plugin, (target) => this.show(target));
     this.scope = new Scope(plugin.app?.scope);
     this.bindKeys(this.scope);
   }
 
   private bindKeys(scope: Scope) {
+    const typing = () => focusedKey(this.contentEl) === FILTER_KEY;
     const bind = (key: string, action: () => void) =>
       scope.register([], key, () => {
+        if (typing() && key !== "Escape") return;
         action();
         return false;
       });
@@ -171,11 +149,14 @@ export class ReviewView extends ItemView {
     bind("a", () => select("install-all"));
     bind("i", () => select("install"));
     bind("e", () => press("expand"));
+    bind("/", () => void focusKey(this.contentEl, FILTER_KEY));
     bind("Escape", () => {
-      if (this.target) this.show(null);
+      if (typing()) this.clearFilter();
+      else if (this.target) this.show(null);
     });
     // `?` needs Shift on most layouts, so take it with any modifier.
     scope.register(null, "?", () => {
+      if (typing()) return;
       this.showShortcuts();
       return false;
     });
@@ -195,7 +176,17 @@ export class ReviewView extends ItemView {
 
   override onOpen(): Promise<void> {
     this.refresh();
+    this.registerInterval(
+      window.setInterval(() => this.renderLastChecked(), 60_000),
+    );
     return Promise.resolve();
+  }
+
+  /** Opens the page from elsewhere, where a filter left behind would hide what it is opened for. */
+  showUnfiltered(target: Target | null, page: "updates" | "installed") {
+    this.query = "";
+    this.unattested = false;
+    this.show(target, page);
   }
 
   show(target: Target | null, page = this.page) {
@@ -218,6 +209,10 @@ export class ReviewView extends ItemView {
   private render() {
     const generation = ++this.generation;
     this.contentEl.empty();
+    this.listEl = null;
+    this.checkedEl = null;
+    this.progressEl = null;
+    this.checkButton = null;
     this.contentEl.addClass("airlock-review");
     this.contentEl.tabIndex = -1;
     if (this.target) void this.renderDetail(this.target, generation);
@@ -253,9 +248,10 @@ export class ReviewView extends ItemView {
         });
     }
     const tabs = this.contentEl.createDiv({ cls: "airlock-tabs" });
+    const rows = this.plugin.rows();
     for (const [page, label] of [
-      ["updates", "Updates"],
-      ["installed", "Installed"],
+      ["updates", `Updates (${rows.filter((row) => row.isUpdate).length})`],
+      ["installed", `All installed (${rows.length})`],
     ] as const) {
       const button = tabs.createEl("button", { text: label });
       button.toggleClass("mod-cta", page === this.page);
@@ -267,9 +263,10 @@ export class ReviewView extends ItemView {
       text: `Airlock ${this.plugin.manifest.version}`,
     });
     this.renderHint();
-    if (this.page === "installed")
-      this.status.render(this.contentEl.createDiv());
-    else this.renderList();
+    this.renderSummary();
+    this.renderToolbar();
+    this.listEl = this.contentEl.createDiv();
+    this.renderList();
   }
 
   private renderHint() {
@@ -280,20 +277,63 @@ export class ReviewView extends ItemView {
     });
   }
 
-  private renderList() {
-    const el = this.contentEl;
-    new Setting(el)
-      .setName("Updates")
-      .setHeading()
-      .addButton((b) => {
-        keyed(b.buttonEl, "check");
-        b.setButtonText("Check now")
-          .setDisabled(this.plugin.progress !== null)
-          .onClick(() => {
-            b.setDisabled(true);
-            void this.plugin.checkWithFeedback();
-          });
+  private renderToolbar() {
+    const bar = this.contentEl.createDiv({ cls: "airlock-toolbar" });
+    const search = bar.createEl("input", {
+      type: "search",
+      placeholder: "Filter by name…",
+      value: this.query,
+      attr: { "aria-label": "Filter by name" },
+    });
+    keyed(search, FILTER_KEY);
+    search.addEventListener("input", () => {
+      this.query = search.value;
+      this.renderList();
+    });
+    if (this.page === "installed" && this.plugin.hasToken()) {
+      const label = bar.createEl("label");
+      const box = label.createEl("input", { type: "checkbox" });
+      label.appendText("No attestation only");
+      keyed(box, "unattested");
+      box.checked = this.unattested;
+      box.addEventListener("change", () => {
+        this.unattested = box.checked;
+        this.renderList();
       });
+    }
+    this.checkedEl = bar.createSpan({ cls: "airlock-last-checked" });
+    this.renderLastChecked();
+    const button = bar.createEl("button", { text: "Check now" });
+    keyed(button, "check");
+    this.checkButton = button;
+    this.renderProgress();
+    button.addEventListener("click", () => {
+      button.disabled = true;
+      void this.plugin.checkWithFeedback();
+    });
+  }
+
+  /** On its own, as redrawing the lists for every plugin checked would lose clicks. */
+  renderProgress() {
+    const { progress } = this.plugin;
+    this.progressEl?.empty();
+    if (this.progressEl && progress) renderProgress(this.progressEl, progress);
+    if (this.checkButton) this.checkButton.disabled = progress !== null;
+  }
+
+  private renderLastChecked() {
+    const last = this.plugin.lastChecked();
+    if (last) this.checkedEl?.setText(`Last checked ${ago(last)}`);
+  }
+
+  private clearFilter() {
+    this.query = "";
+    this.render();
+    this.contentEl.focus();
+  }
+
+  private renderSummary() {
+    const el = this.contentEl;
     const ready = this.plugin.readyCount();
     const { installing } = this.plugin;
     if (ready > 0 || installing !== null) {
@@ -308,8 +348,7 @@ export class ReviewView extends ItemView {
             .onClick(() => void this.plugin.installReady());
         });
     }
-    const { progress } = this.plugin;
-    if (progress) renderProgress(el, progress);
+    this.progressEl = el.createDiv();
     if (!this.plugin.gateActive) {
       el.createDiv({
         cls: "airlock-warning",
@@ -319,38 +358,28 @@ export class ReviewView extends ItemView {
     for (const error of this.plugin.errors) {
       el.createDiv({ cls: "airlock-warning", text: error });
     }
-    if (this.plugin.pending.length === 0) {
-      el.createEl("p", { text: "No updates found." });
+  }
+
+  /** Only filters what the last check found, so it can run on every key press. */
+  private renderList() {
+    const el = this.listEl;
+    if (!el) return;
+    el.empty();
+    const all = this.page === "installed";
+    const filter: Filter = {
+      all,
+      query: this.query,
+      unattested: all && this.unattested && this.plugin.hasToken(),
+    };
+    const rows = visibleRows(this.plugin.rows(), filter);
+    if (rows.length) {
+      renderRows(el, rows, all, (target) => this.show(target));
+      return;
     }
-    for (const p of this.plugin.pending) {
-      const { version, status, reasons, readyAt } = p.assessment;
-      const desc = [STATUS_LABELS[status], ...reasons];
-      if (status === "too-new" && readyAt) {
-        desc.push(readyLabel(readyAt));
-      }
-      if (p.theme) desc.unshift("Theme");
-      const row = new Setting(el)
-        .setName(`${p.name}  ${p.installed} → ${version || "default branch"}`)
-        .setDesc(desc.join(" · "))
-        .addButton((b) => {
-          keyed(b.buttonEl, `review:${p.name}`, true);
-          b.setButtonText(
-            p.latest === version ? "Review" : `Review candidate (${version})`,
-          ).onClick(() => this.show(targetOf(p, version)));
-        });
-      if (status === "ready" || status === "warn") {
-        row.settingEl.addClass("airlock-ready");
-        row.nameEl.createSpan({ cls: "airlock-ready-badge", text: "Ready" });
-      }
-      if (p.latest !== version) {
-        row.addButton((b) => {
-          keyed(b.buttonEl, `latest:${p.name}`, true);
-          b.setButtonText(`Review latest (${p.latest})`).onClick(() =>
-            this.show(targetOf(p, p.latest)),
-          );
-        });
-      }
-    }
+    const filtered = filter.query.trim() !== "" || filter.unattested;
+    el.createEl("p", {
+      text: filtered ? "Nothing matches this filter." : "No updates found.",
+    });
   }
 
   private subject(target: Target): Subject | null {

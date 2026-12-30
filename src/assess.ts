@@ -55,6 +55,8 @@ export interface Assessment {
   status: "ready" | "warn" | "too-new" | "blocked" | "retry" | "incompatible";
   reasons: string[];
   readyAt: number | null;
+  /** When the release was published; absent when it was not looked at. */
+  date?: number | null;
   attestations: Record<string, AssetStatus>;
   digests: Record<string, string>;
   repoId?: string;
@@ -330,6 +332,7 @@ export async function assess(
     status,
     reasons,
     readyAt,
+    date,
     attestations,
     digests,
     repoId,

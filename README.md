@@ -12,7 +12,9 @@ It gates Obsidian's own **Update** and **Update all** buttons, for plugins and f
 
 ## Using it
 
-Open **Review updates** from the ribbon or the command palette. Its **Installed** tab shows the installed and newest version of each plugin and theme, their age and attestation, and whether the newest one passes your policy. Settings cover the minimum age, the attestation policy, the check interval, notifications and per-plugin overrides.
+Open **Review updates** from the ribbon or the command palette. It lists the updates, those ready to install first, with their age, their attestation, and what holds back the others. **All installed** adds everything without an update, with the age and attestation of each installed version. You can filter both by name, and **No attestation only** leaves what you installed without one. Both lists show what the last check found, so switching between them is immediate.
+
+Airlock checks again on the interval you set, when a release becomes old enough, and when you change the minimum age, the attestation policy or the token. **Check now** does it at once. Settings cover the minimum age, the attestation policy, the check interval, notifications and per-plugin overrides.
 
 Attestation checks need a GitHub token: add one in the settings, which show whether it works. It needs no permissions: [create one on GitHub](https://github.com/settings/personal-access-tokens/new?name=Airlock&expires_in=365). A token is strongly recommended if you have more than 50 plugins, as GitHub only allows 60 requests an hour without one. Without a token, updates are still held by age and reviewable, attestations are not checked, and updates are blocked for plugins set to **Require attestation** and for plugins Airlock has already seen attested. The token is stored per device.
 
@@ -25,8 +27,9 @@ The review pages can be driven from the keyboard while their tab is active; pres
 | `j` / `k` | Next or previous update, or file in **Source changes** |
 | `Enter` | Press the selected button, or open the selected file |
 | `Tab` | Move through every control |
-| `1` `2` `3` | Switch pages or tabs |
-| `Esc` | Back to the list |
+| `1` `2` `3` | Switch lists or tabs |
+| `/` | Filter by name |
+| `Esc` | Back to the list, or clear the filter |
 | `r` | Check now |
 | `e` | Expand or collapse all files |
 | `i`, `a` | Select **Install** or **Install all ready**; press `Enter` to confirm |
@@ -42,13 +45,13 @@ For each plugin, Airlock reads the plugin's 100 most recent GitHub releases and 
 - include `main.js` and `manifest.json`,
 - are not betas (see below).
 
-Of these, the **Updates** tab suggests the newest release that is old enough and works with your version of Obsidian, going by the `minAppVersion` in the release's `manifest.json`. If the newest release is too new, it suggests the newest one that is old enough, and offers to review the newest anyway. If none is old enough yet, it lists the one that will be first, as too new. A release that fails your attestation policy is listed as blocked: Airlock does not skip it for an older one.
+Of these, the **Updates** list suggests the newest release that is old enough and works with your version of Obsidian, going by the `minAppVersion` in the release's `manifest.json`. If the newest release is too new, it suggests the newest one that is old enough, and offers to review the newest anyway. If none is old enough yet, it lists the one that will be first, as too new. A release that fails your attestation policy is listed as blocked: Airlock does not skip it for an older one.
 
 ### Betas
 
 Obsidian does not look at a plugin's releases to decide whether there is an update. It reads the version in `manifest.json` on the plugin's default branch, then downloads the files of the release with that version. Plugin authors use this to publish betas: a release whose version is above the one on the default branch is never offered by Obsidian, and is installed with tools like BRAT.
 
-Airlock reads the same `manifest.json` and leaves those releases out. They are not listed on the **Updates** tab and do not count towards the number of updates ready. The **Installed** tab names the newest beta of each plugin, with a button to review it. Installing it from there goes through the same checks as any other update.
+Airlock reads the same `manifest.json` and leaves those releases out. They are not listed on the **Updates** list and do not count towards the number of updates ready. **All installed** names the newest beta of each plugin, with a button to review it. Installing it from there goes through the same checks as any other update.
 
 Only the version number comes from the default branch: the files Airlock checks and installs always come from the release. If the default branch's `manifest.json` cannot be read, Airlock goes on using the last version it read for that plugin. If it never read one, or the plugin no longer has that file, Airlock cannot tell betas apart, and treats every release as a regular one.
 
@@ -58,7 +61,7 @@ When you click **Update** or **Update all** in Obsidian, Obsidian chooses the ve
 
 ## Themes
 
-Airlock checks installed themes that are in Obsidian's community theme list the same way as plugins, and lists their updates on the **Updates** tab: the release must be old enough, `theme.css` is checked for an attestation like a plugin's `main.js`, and the release's `manifest.json` must name the theme. Releases need `theme.css` and `manifest.json`, and betas are left out as for plugins. The same checks apply when you update a theme from Obsidian's **Appearance** settings. Only the files Airlock checked are installed.
+Airlock checks installed themes that are in Obsidian's community theme list the same way as plugins, and lists their updates on the **Updates** list: the release must be old enough, `theme.css` is checked for an attestation like a plugin's `main.js`, and the release's `manifest.json` must name the theme. Releases need `theme.css` and `manifest.json`, and betas are left out as for plugins. The same checks apply when you update a theme from Obsidian's **Appearance** settings. Only the files Airlock checked are installed.
 
 Some themes have no release for the version on their default branch. Obsidian then installs the theme's files from the default branch, as they are at that moment. Airlock lists these updates as blocked. Their review page shows what they would change in `theme.css` and `manifest.json`, and you can install them anyway: Airlock then installs exactly the files it showed you, and nothing if they changed in the meantime.
 
