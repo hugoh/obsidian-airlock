@@ -2,17 +2,23 @@
 
 Safer community plugin and theme updates for Obsidian.
 
+![The Updates list: updates that are ready to install, one that is too new, and one that is blocked](media/screenshot.png)
+
 An Obsidian plugin update is new code with full access to your vault, and Obsidian installs the newest release the moment you click **Update**. Airlock sits in front of that button:
 
 - **Minimum release age.** Updates are held until the release, and each file in it, is at least 7 days old (configurable, per plugin if you like). If the newest version is too new, Airlock offers the newest one that isn't.
-- **Build attestations.** With a GitHub token set, Airlock verifies GitHub's [artifact attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations) with Sigstore, including that the file was built from the plugin's own repository. By default, an update is blocked if the installed version was attested and the new one isn't. This applies to each file Airlock installs, and **Require attestation** needs all of them to be attested. If you install such an update anyway, later ones are compared with it. A failed verification always blocks. So does an update that suddenly comes from a different repository, or from one that changed owner.
+- **Build attestations.** With a GitHub token set, Airlock verifies GitHub's [artifact attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations) with Sigstore, including that the file was built from the plugin's own repository. By default, an update is blocked if the installed version was attested and the new one isn't. This applies to each file Airlock installs, and **Require attestation** needs all of them to be attested. If you install such an update anyway, later ones are compared with it. A failed verification always blocks. So does an update that suddenly comes from a different repository, or from one that changed owner. If the plugin really moved, use **Forget repository** in Airlock's settings, and Airlock accepts updates from the new one.
 - **Review before installing.** Changelog, source diff and a diff of the shipped `main.js` or `theme.css`, inside Obsidian. You can install a held update anyway, after confirming; the approval only applies to the exact files you reviewed.
 
 It gates Obsidian's own **Update** and **Update all** buttons, for plugins and for themes.
 
 ## Using it
 
-Open **Review updates** from the ribbon or the command palette. It lists the updates, those ready to install first, with their age, their attestation, and what holds back the others. **All installed** adds everything without an update, with the age and attestation of each installed version. You can filter both by name, and **No attestation only** leaves what you installed without one. Both lists show what the last check found, so switching between them is immediate.
+Open **Review updates** from the ribbon or the command palette. It lists the updates, those ready to install first, with their age, their attestation, and what holds back the others. **All installed** adds everything without an update, with the age and attestation of each installed version. You can filter both by name. With a GitHub token set, **No attestation only** in **All installed** leaves what you installed without one. Both lists show what the last check found, so switching between them is immediate.
+
+**Install all ready** installs every update marked **Ready** or **Ready, with warnings**, after checking each one again. A warning does not hold an update back: it is there, for instance, when a plugin has never published attestations.
+
+The ribbon icon and, on desktop, the status bar show how many updates are ready. The command palette also has **Check for updates** and **Show all installed plugins and themes**.
 
 Airlock checks again on the interval you set, when a release becomes old enough, and when you change the minimum age, the attestation policy or the token. **Check now** does it at once. Settings cover the minimum age, the attestation policy, the check interval, notifications and per-plugin overrides.
 
@@ -71,7 +77,7 @@ Old-style themes, a single CSS file with no `manifest.json`, have no version to 
 
 By default, Airlock **blocks plugin and theme updates on mobile**: update on desktop and let your sync bring them over.
 
-Turn on **Allow updates on mobile** to update plugins and themes from a phone or tablet. Updates are then held by age and attestations are verified the same way as on desktop. There is no shipped-code diff. The GitHub token does not sync, so add it on the device too: without it, attestations are not checked there, and updates to plugins that have been attested are blocked.
+Turn on **Allow updates on mobile** to update plugins and themes from a phone or tablet, then restart Obsidian there to get the review page. Updates are then held by age and attestations are verified the same way as on desktop. There is no shipped-code diff. The GitHub token does not sync, so add it on the device too: without it, attestations are not checked there, and updates to plugins that have been attested are blocked.
 
 ## If a device cannot verify signatures
 

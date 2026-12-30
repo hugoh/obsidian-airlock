@@ -11,6 +11,7 @@
     "check": "bun run lint && bun run lint:unresolved-types && bun run knip && bun run typecheck && bun run test && bun run audit && bun run build",
     "test:e2e": "bun run build && wdio run ./test/wdio.conf.mts",
     "test:e2e:container": "bash scripts/e2e-container.sh",
+    "screenshot": "bun run build && SCREENSHOTS=1 wdio run ./test/wdio.conf.mts",
     "typecheck": "tsc --noEmit && tsc -p test",
     "audit": "bun audit",
     "lint:unresolved-types": "node scripts/lint-without-moment.mjs",
