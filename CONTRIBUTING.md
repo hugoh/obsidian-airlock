@@ -13,6 +13,7 @@ bun run dev                # rebuild main.js on change
 bun run test               # unit tests
 bun run test:e2e           # runs the plugin in a real Obsidian (opens a window)
 bun run test:e2e:container # the same, in a Linux container under a virtual display
+bun run screenshot         # retakes media/: the README image and the 1200x800 one for the community directory
 bun run build              # typecheck + production bundle
 hk check --all             # linters, typecheck, unit tests
 ```
