@@ -41,6 +41,7 @@ describe("dependency audit", () => {
     expect(job("changes")).toContain("- '{package.json,bun.lock}'");
     expect(job("hk")).toContain("needs: changes");
     expect(job("hk")).toContain(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a GitHub Actions expression
       "extra-profile: ${{ needs.changes.outputs.deps == 'true' && 'audit' || '' }}",
     );
   });
