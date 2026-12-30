@@ -48,7 +48,7 @@ jobs:
 
   hk:
     needs: changes
-    uses: hugoh/gh-workflows/.github/workflows/hk.yml@c848de5d0a3b0d96e2bf79db1baa24854f8486c5 # v1.56.0
+    uses: hugoh/gh-workflows/.github/workflows/hk.yml@c5403d877306a7a5900786c61f2a9be50347ab08 # v1.58.2
     permissions:
       contents: read
       packages: read
@@ -70,7 +70,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: hugoh/gh-workflows/setup@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
+      - uses: hugoh/gh-workflows/setup@c5403d877306a7a5900786c61f2a9be50347ab08 # v1.58.2
         with:
           apt-packages: xvfb herbstluftwm
 
@@ -99,7 +99,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: hugoh/gh-workflows/setup@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
+      - uses: hugoh/gh-workflows/setup@c5403d877306a7a5900786c61f2a9be50347ab08 # v1.58.2
 
       - run: bun install --frozen-lockfile
 
@@ -129,12 +129,12 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
     steps:
-      - uses: hugoh/gh-workflows/setup@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
+      - uses: hugoh/gh-workflows/setup@c5403d877306a7a5900786c61f2a9be50347ab08 # v1.58.2
         with:
           fetch-depth: 0
 
       - id: release
-        uses: hugoh/gh-workflows/obsidian-release@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
+        uses: hugoh/gh-workflows/obsidian-release@c5403d877306a7a5900786c61f2a9be50347ab08 # v1.58.2
 
   build:
     needs: version
@@ -144,9 +144,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: hugoh/gh-workflows/setup@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
+      - uses: hugoh/gh-workflows/setup@c5403d877306a7a5900786c61f2a9be50347ab08 # v1.58.2
 
-      - uses: hugoh/gh-workflows/obsidian-release@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
+      - uses: hugoh/gh-workflows/obsidian-release@c5403d877306a7a5900786c61f2a9be50347ab08 # v1.58.2
         with:
           version: ${{ needs.version.outputs.version }}
 
@@ -187,7 +187,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: hugoh/gh-workflows/obsidian-release@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
+      - uses: hugoh/gh-workflows/obsidian-release@c5403d877306a7a5900786c61f2a9be50347ab08 # v1.58.2
         with:
           version: ${{ needs.version.outputs.version }}
           push-token: ${{ steps.app-token.outputs.token }}
