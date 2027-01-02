@@ -19,7 +19,7 @@ import { assetStatus } from "../src/attestation";
 import { sigstoreVerifier } from "../src/sigstore";
 
 const PINNED: [repo: string, tag: string][] = [
-  ["hugoh/obsidian-search-open", "0.4.0"],
+  ["hugoh/obsidian-search-open", "0.5.0"],
   ["chhoumann/quickadd", "2.35.0"],
   ["silentvoid13/Templater", "2.27.0"],
   ["obsidian-tasks-group/obsidian-tasks", "8.7.0"],
